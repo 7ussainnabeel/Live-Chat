@@ -26,16 +26,25 @@ install_linux_tools() {
   echo "[1/5] Checking Linux system dependencies..."
   $SUDO apt-get update -y >/dev/null 2>&1 || true
 
-  for pkg in curl git openssl ca-certificates; do
+  for pkg in curl git openssl; do
     if ! command -v "$pkg" >/dev/null 2>&1; then
       echo "Installing $pkg..."
       $SUDO apt-get install -y "$pkg"
     fi
   done
 
+  if ! dpkg -s ca-certificates >/dev/null 2>&1; then
+    echo "Installing ca-certificates..."
+    $SUDO apt-get install -y ca-certificates
+  fi
+
   if ! command -v node >/dev/null 2>&1 || [ "$(node -v | sed 's/v//' | cut -d. -f1)" -lt 20 ]; then
     echo "Installing Node.js 22 LTS..."
-    curl -fsSL https://deb.nodesource.com/setup_22.x | $SUDO -E bash -
+    if [ -n "$SUDO" ]; then
+      curl -fsSL https://deb.nodesource.com/setup_22.x | $SUDO -E bash -
+    else
+      curl -fsSL https://deb.nodesource.com/setup_22.x | bash -
+    fi
     $SUDO apt-get install -y nodejs
   fi
 
