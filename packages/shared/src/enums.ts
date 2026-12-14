@@ -1,0 +1,110 @@
+export enum ChannelType {
+  WAHA = 'WAHA',
+  WHATSAPP_CLOUD = 'WHATSAPP_CLOUD',
+  INSTAGRAM = 'INSTAGRAM',
+  FACEBOOK = 'FACEBOOK',
+  TIKTOK = 'TIKTOK',
+  WEB_WIDGET = 'WEB_WIDGET',
+}
+
+export enum ConversationStatus {
+  OPEN = 'OPEN',
+  PENDING = 'PENDING',
+  RESOLVED = 'RESOLVED',
+  ARCHIVED = 'ARCHIVED',
+  SPAM = 'SPAM',
+}
+
+export enum ConversationOwnership {
+  AI = 'AI',
+  HUMAN = 'HUMAN',
+  UNASSIGNED = 'UNASSIGNED',
+  PENDING_HANDOVER = 'PENDING_HANDOVER',
+}
+
+export enum ConversationPriority {
+  LOW = 'LOW',
+  NORMAL = 'NORMAL',
+  HIGH = 'HIGH',
+  URGENT = 'URGENT',
+}
+
+export enum AIOperatingMode {
+  FULLY_AUTOMATIC = 'FULLY_AUTOMATIC',
+  AI_COPILOT = 'AI_COPILOT',
+  HUMAN_ONLY = 'HUMAN_ONLY',
+  HYBRID = 'HYBRID',
+}
+
+export enum SenderType {
+  CUSTOMER = 'CUSTOMER',
+  HUMAN_AGENT = 'HUMAN_AGENT',
+  AI_AGENT = 'AI_AGENT',
+  SYSTEM = 'SYSTEM',
+}
+
+export enum MessageType {
+  TEXT = 'TEXT',
+  IMAGE = 'IMAGE',
+  VIDEO = 'VIDEO',
+  AUDIO = 'AUDIO',
+  VOICE = 'VOICE',
+  DOCUMENT = 'DOCUMENT',
+  TEMPLATE = 'TEMPLATE',
+  SYSTEM_EVENT = 'SYSTEM_EVENT',
+}
+
+export enum DeliveryStatus {
+  QUEUED = 'QUEUED',
+  SENDING = 'SENDING',
+  SENT = 'SENT',
+  DELIVERED = 'DELIVERED',
+  READ = 'READ',
+  FAILED = 'FAILED',
+}
+
+export enum UserRole {
+  SUPER_ADMIN = 'SUPER_ADMIN',
+  ADMIN = 'ADMIN',
+  SUPERVISOR = 'SUPERVISOR',
+  AGENT = 'AGENT',
+  VIEWER = 'VIEWER',
+}
+
+export enum AgentPresence {
+  ONLINE = 'ONLINE',
+  AWAY = 'AWAY',
+  BUSY = 'BUSY',
+  OFFLINE = 'OFFLINE',
+}
+
+export enum DeviceType {
+  WEB = 'WEB',
+  DESKTOP_WINDOWS = 'DESKTOP_WINDOWS',
+  DESKTOP_MACOS = 'DESKTOP_MACOS',
+  DESKTOP_LINUX = 'DESKTOP_LINUX',
+  MOBILE_IOS = 'MOBILE_IOS',
+  MOBILE_ANDROID = 'MOBILE_ANDROID',
+}
+
+export enum AIProviderType {
+  OPENAI = 'OPENAI',
+  ANTHROPIC = 'ANTHROPIC',
+  GEMINI = 'GEMINI',
+  OPENROUTER = 'OPENROUTER',
+  OLLAMA = 'OLLAMA',
+  CUSTOM_OPENAI = 'CUSTOM_OPENAI',
+}
+
+export enum NotificationType {
+  NEW_MESSAGE = 'NEW_MESSAGE',
+  NEW_CONVERSATION = 'NEW_CONVERSATION',
+  ASSIGNMENT = 'ASSIGNMENT',
+  TRANSFER = 'TRANSFER',
+  MENTION = 'MENTION',
+  AI_HANDOVER = 'AI_HANDOVER',
+  INTEGRATION_FAILURE = 'INTEGRATION_FAILURE',
+  WHATSAPP_DISCONNECTED = 'WHATSAPP_DISCONNECTED',
+  NEW_DEVICE = 'NEW_DEVICE',
+  SECURITY_ALERT = 'SECURITY_ALERT',
+}

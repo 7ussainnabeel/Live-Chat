@@ -1,0 +1,22 @@
+appId: com.omnichat.desktop
+productName: OmniChat AI
+directories:
+  output: release
+files:
+  - dist/**/*
+  - from: ../web/dist
+    to: web/dist
+win:
+  target:
+    - nsis
+    - portable
+mac:
+  target:
+    - dmg
+    - zip
+  category: public.app-category.business
+linux:
+  target:
+    - AppImage
+    - deb
+  category: Network

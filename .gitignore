@@ -1,0 +1,42 @@
+# Dependencies
+node_modules/
+.pnp
+.pnp.js
+
+# Builds
+dist/
+build/
+out/
+.next/
+.expo/
+web-build/
+
+# Environment & Secrets
+.env
+.env.local
+.env.*.local
+waha/.env
+waha/sessions/
+credentials
+*.pem
+*.key
+secrets/
+
+# Logs
+logs/
+*.log
+npm-debug.log*
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Storage / Uploads
+uploads/
+backups/
+*.sqlite
+*.db
+
+# IDE
+.vscode/
+.idea/

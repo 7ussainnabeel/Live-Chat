@@ -1,0 +1,23 @@
+{
+  "name": "omnichannel-live-chat",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Self-hosted AI-powered omnichannel live chat platform (Web, Desktop, Mobile)",
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "scripts": {
+    "build:shared": "npm run build --workspace=@livechat/shared",
+    "build:backend": "npm run build --workspace=@livechat/backend",
+    "build:web": "npm run build --workspace=@livechat/web",
+    "build:widget": "npm run build --workspace=@livechat/widget",
+    "build:desktop": "npm run build --workspace=@livechat/desktop",
+    "test:backend": "npm run test --workspace=@livechat/backend",
+    "test:shared": "npm run test --workspace=@livechat/shared",
+    "lint": "npm run lint --workspaces --if-present"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  }
+}

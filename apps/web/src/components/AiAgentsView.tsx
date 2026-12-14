@@ -1,0 +1,194 @@
+import React, { useState } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { Bot, Plus, Cpu } from 'lucide-react';
+import { apiFetch } from '../store/appStore';
+import { AIProviderType, AIOperatingMode } from '@livechat/shared';
+
+export const AiAgentsView: React.FC = () => {
+  const qc = useQueryClient();
+  const { data: providers = [] } = useQuery({
+    queryKey: ['ai-providers'],
+    queryFn: () => apiFetch<Array<{ id: string; name: string; providerType: string; isDefault: boolean; isFallback: boolean; models: Array<{ id: string; modelName: string; displayName: string }> }>>('/ai/providers'),
+  });
+  const { data: agents = [] } = useQuery({
+    queryKey: ['ai-agents'],
+    queryFn: () => apiFetch<Array<{ id: string; name: string; description?: string; operatingMode: string; provider: { name: string }; model: { displayName: string } }>>('/ai/agents'),
+  });
+
+  const [pName, setPName] = useState('');
+  const [pType, setPType] = useState<string>(AIProviderType.OPENAI);
+  const [pKey, setPKey] = useState('');
+  const [pUrl, setPUrl] = useState('');
+  const [mName, setMName] = useState('gpt-4o-mini');
+
+  const [aName, setAName] = useState('');
+  const [aPrompt, setAPrompt] = useState('You are a helpful customer support assistant.');
+  const [aProviderId, setAProviderId] = useState('');
+  const [aModelId, setAModelId] = useState('');
+
+  const addProvider = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const created = await apiFetch<{ id: string }>('/ai/providers', {
+      method: 'POST',
+      body: JSON.stringify({
+        name: pName,
+        providerType: pType,
+        apiKey: pKey,
+        baseUrl: pUrl || undefined,
+        isDefault: providers.length === 0,
+      }),
+    });
+    await apiFetch('/ai/models', {
+      method: 'POST',
+      body: JSON.stringify({
+        providerId: created.id,
+        modelName: mName,
+        displayName: mName,
+        isDefault: true,
+      }),
+    });
+    setPName('');
+    setPKey('');
+    qc.invalidateQueries({ queryKey: ['ai-providers'] });
+  };
+
+  const addAgent = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const prov = providers.find((p) => p.id === aProviderId) || providers[0];
+    const mod = prov?.models.find((m) => m.id === aModelId) || prov?.models[0];
+    if (!prov || !mod) return;
+    await apiFetch('/ai/agents', {
+      method: 'POST',
+      body: JSON.stringify({
+        name: aName,
+        providerId: prov.id,
+        modelId: mod.id,
+        systemInstructions: aPrompt,
+        operatingMode: AIOperatingMode.FULLY_AUTOMATIC,
+      }),
+    });
+    setAName('');
+    qc.invalidateQueries({ queryKey: ['ai-agents'] });
+  };
+
+  return (
+    <div className="p-6 space-y-6 overflow-y-auto h-full">
+      <h1 className="text-2xl font-bold">AI Providers & Agents</h1>
+
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+        {/* Add Provider */}
+        <form onSubmit={addProvider} className="p-5 rounded-xl border border-border bg-card space-y-3">
+          <h2 className="font-semibold text-sm flex items-center gap-2">
+            <Cpu className="w-4 h-4 text-primary" /> Configure AI Provider
+          </h2>
+          <input
+            required
+            value={pName}
+            onChange={(e) => setPName(e.target.value)}
+            placeholder="Provider Label (e.g. Primary OpenAI)"
+            className="w-full px-3 py-2 rounded-lg border border-border bg-background text-sm"
+          />
+          <div className="grid grid-cols-2 gap-2">
+            <select
+              value={pType}
+              onChange={(e) => setPType(e.target.value)}
+              className="px-3 py-2 rounded-lg border border-border bg-background text-sm"
+            >
+              {Object.values(AIProviderType).map((t) => (
+                <option key={t} value={t}>
+                  {t}
+                </option>
+              ))}
+            </select>
+            <input
+              required
+              value={mName}
+              onChange={(e) => setMName(e.target.value)}
+              placeholder="Model (e.g. gpt-4o-mini)"
+              className="px-3 py-2 rounded-lg border border-border bg-background text-sm"
+            />
+          </div>
+          <input
+            type="password"
+            value={pKey}
+            onChange={(e) => setPKey(e.target.value)}
+            placeholder="API Key (stored AES-256 encrypted on backend)"
+            className="w-full px-3 py-2 rounded-lg border border-border bg-background text-sm"
+          />
+          <input
+            value={pUrl}
+            onChange={(e) => setPUrl(e.target.value)}
+            placeholder="Optional Custom Base URL (e.g. http://ollama:11434)"
+            className="w-full px-3 py-2 rounded-lg border border-border bg-background text-sm"
+          />
+          <button
+            type="submit"
+            className="px-4 py-2 rounded-lg bg-primary text-primary-foreground text-sm font-medium inline-flex items-center gap-1"
+          >
+            <Plus className="w-4 h-4" /> Save Provider & Model
+          </button>
+        </form>
+
+        {/* Create AI Agent */}
+        <form onSubmit={addAgent} className="p-5 rounded-xl border border-border bg-card space-y-3">
+          <h2 className="font-semibold text-sm flex items-center gap-2">
+            <Bot className="w-4 h-4 text-violet-500" /> Create AI Agent
+          </h2>
+          <input
+            required
+            value={aName}
+            onChange={(e) => setAName(e.target.value)}
+            placeholder="Agent Name (e.g. General Customer Support)"
+            className="w-full px-3 py-2 rounded-lg border border-border bg-background text-sm"
+          />
+          <select
+            value={aProviderId}
+            onChange={(e) => {
+              setAProviderId(e.target.value);
+              const p = providers.find((x) => x.id === e.target.value);
+              setAModelId(p?.models[0]?.id || '');
+            }}
+            className="w-full px-3 py-2 rounded-lg border border-border bg-background text-sm"
+          >
+            <option value="">Select Provider (uses default if empty)</option>
+            {providers.map((p) => (
+              <option key={p.id} value={p.id}>
+                {p.name} ({p.providerType})
+              </option>
+            ))}
+          </select>
+          <textarea
+            required
+            rows={3}
+            value={aPrompt}
+            onChange={(e) => setAPrompt(e.target.value)}
+            className="w-full px-3 py-2 rounded-lg border border-border bg-background text-sm"
+          />
+          <button
+            type="submit"
+            disabled={providers.length === 0}
+            className="px-4 py-2 rounded-lg bg-violet-600 text-white text-sm font-medium inline-flex items-center gap-1 disabled:opacity-50"
+          >
+            <Plus className="w-4 h-4" /> Create AI Agent
+          </button>
+        </form>
+      </div>
+
+      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+        {agents.map((a) => (
+          <div key={a.id} className="p-4 rounded-xl border border-border bg-card space-y-2">
+            <div className="flex items-center justify-between">
+              <span className="font-semibold text-sm">{a.name}</span>
+              <span className="text-[10px] px-2 py-0.5 rounded bg-violet-100 dark:bg-violet-950 text-violet-700 dark:text-violet-300">
+                {a.operatingMode}
+              </span>
+            </div>
+            <div className="text-xs text-muted-foreground">
+              {a.provider.name} • {a.model.displayName}
+            </div>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+};

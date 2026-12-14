@@ -1,0 +1,27 @@
+{
+  "expo": {
+    "name": "OmniChat AI",
+    "slug": "omnichat-ai",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "platforms": ["ios", "android"],
+    "ios": {
+      "bundleIdentifier": "com.omnichat.mobile",
+      "supportsTablet": true,
+      "infoPlist": {
+        "NSCameraUsageDescription": "Scan QR codes to pair your mobile device with OmniChat AI.",
+        "NSFaceIDUsageDescription": "Use Face ID to unlock your OmniChat AI workspace."
+      }
+    },
+    "android": {
+      "package": "com.omnichat.mobile",
+      "permissions": ["CAMERA", "USE_BIOMETRIC", "USE_FINGERPRINT"]
+    },
+    "plugins": [
+      "expo-secure-store",
+      "expo-camera",
+      "expo-local-authentication",
+      "expo-notifications"
+    ]
+  }
+}

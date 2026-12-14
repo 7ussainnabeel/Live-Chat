@@ -1,0 +1,148 @@
+import { Injectable } from '@nestjs/common';
+import { ChannelConnection, Message, MessageAttachment } from '@prisma/client';
+import { ChannelConnector, OutboundSendResult } from '../connector.interface';
+import { MessageType } from '@livechat/shared';
+
+@Injectable()
+export class WahaConnector implements ChannelConnector {
+  private headers(apiKey?: string): Record<string, string> {
+    const h: Record<string, string> = { 'Content-Type': 'application/json' };
+    if (apiKey) h['X-Api-Key'] = apiKey;
+    return h;
+  }
+
+  async testConnection(
+    connection: ChannelConnection,
+    credentials: Record<string, string>,
+  ): Promise<{ ok: boolean; status: string; details?: Record<string, unknown> }> {
+    const config = (connection.config || {}) as Record<string, string>;
+    const serverUrl = (credentials.serverUrl || config.serverUrl || '').replace(/\/$/, '');
+    const session = config.sessionName || 'default';
+    if (!serverUrl) {
+      return { ok: false, status: 'ERROR', details: { error: 'WAHA serverUrl not configured' } };
+    }
+    try {
+      const res = await fetch(`${serverUrl}/api/sessions/${encodeURIComponent(session)}`, {
+        headers: this.headers(credentials.apiKey),
+      });
+      if (!res.ok) {
+        return { ok: false, status: 'DISCONNECTED', details: { httpStatus: res.status } };
+      }
+      const data = (await res.json()) as Record<string, unknown>;
+      const wahaStatus = String(data.status || 'UNKNOWN');
+      const mapped =
+        wahaStatus === 'WORKING'
+          ? 'CONNECTED'
+          : wahaStatus === 'SCAN_QR_CODE'
+          ? 'QR_REQUIRED'
+          : 'DISCONNECTED';
+      return { ok: mapped === 'CONNECTED', status: mapped, details: data };
+    } catch (err) {
+      return { ok: false, status: 'ERROR', details: { error: (err as Error).message } };
+    }
+  }
+
+  async getSessionQr(
+    connection: ChannelConnection,
+    credentials: Record<string, string>,
+  ): Promise<{ qrBase64?: string; status: string }> {
+    const config = (connection.config || {}) as Record<string, string>;
+    const serverUrl = (credentials.serverUrl || config.serverUrl || '').replace(/\/$/, '');
+    const session = config.sessionName || 'default';
+    const res = await fetch(`${serverUrl}/api/${encodeURIComponent(session)}/auth/qr?format=image`, {
+      headers: this.headers(credentials.apiKey),
+    });
+    if (!res.ok) {
+      return { status: 'UNAVAILABLE' };
+    }
+    const buf = Buffer.from(await res.arrayBuffer());
+    return { qrBase64: `data:image/png;base64,${buf.toString('base64')}`, status: 'QR_REQUIRED' };
+  }
+
+  async startOrRestartSession(
+    connection: ChannelConnection,
+    credentials: Record<string, string>,
+    webhookUrl: string,
+  ) {
+    const config = (connection.config || {}) as Record<string, string>;
+    const serverUrl = (credentials.serverUrl || config.serverUrl || '').replace(/\/$/, '');
+    const session = config.sessionName || 'default';
+
+    const res = await fetch(`${serverUrl}/api/sessions/start`, {
+      method: 'POST',
+      headers: this.headers(credentials.apiKey),
+      body: JSON.stringify({
+        name: session,
+        config: {
+          webhooks: [
+            {
+              url: webhookUrl,
+              events: ['message', 'message.ack', 'session.status'],
+            },
+          ],
+        },
+      }),
+    });
+    return { ok: res.ok, status: res.status };
+  }
+
+  async sendMessage(params: {
+    connection: ChannelConnection;
+    credentials: Record<string, string>;
+    recipientExternalId: string;
+    message: Message & { attachments?: MessageAttachment[] };
+  }): Promise<OutboundSendResult> {
+    const config = (params.connection.config || {}) as Record<string, string>;
+    const serverUrl = (params.credentials.serverUrl || config.serverUrl || '').replace(/\/$/, '');
+    const session = config.sessionName || 'default';
+    const chatId = params.recipientExternalId.includes('@')
+      ? params.recipientExternalId
+      : `${params.recipientExternalId.replace(/\D/g, '')}@c.us`;
+
+    try {
+      const attachment = params.message.attachments?.[0];
+      let endpoint = `${serverUrl}/api/sendText`;
+      let payload: Record<string, unknown> = {
+        session,
+        chatId,
+        text: params.message.content,
+      };
+
+      if (attachment && params.message.messageType === MessageType.IMAGE) {
+        endpoint = `${serverUrl}/api/sendImage`;
+        payload = {
+          session,
+          chatId,
+          file: { url: attachment.url, filename: attachment.fileName },
+          caption: params.message.content,
+        };
+      } else if (attachment) {
+        endpoint = `${serverUrl}/api/sendFile`;
+        payload = {
+          session,
+          chatId,
+          file: { url: attachment.url, filename: attachment.fileName },
+          caption: params.message.content,
+        };
+      }
+
+      const res = await fetch(endpoint, {
+        method: 'POST',
+        headers: this.headers(params.credentials.apiKey),
+        body: JSON.stringify(payload),
+      });
+
+      if (!res.ok) {
+        const errText = await res.text();
+        return { success: false, error: `WAHA ${res.status}: ${errText}` };
+      }
+      const data = (await res.json()) as { id?: string; key?: { id?: string } };
+      return {
+        success: true,
+        externalMessageId: data.id || data.key?.id,
+      };
+    } catch (err) {
+      return { success: false, error: (err as Error).message };
+    }
+  }
+}
