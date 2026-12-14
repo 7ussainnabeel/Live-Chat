@@ -1,0 +1,25 @@
+directories:
+  output: release
+  buildResources: build
+appId: com.omnichat.desktop
+productName: OmniChat AI
+electronVersion: 33.4.11
+files:
+  - filter:
+      - dist/**/*
+  - from: ../web/dist
+    to: web/dist
+win:
+  target:
+    - nsis
+    - portable
+mac:
+  target:
+    - dmg
+    - zip
+  category: public.app-category.business
+linux:
+  target:
+    - AppImage
+    - deb
+  category: Network

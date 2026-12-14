@@ -1,0 +1,49 @@
+name: Build Desktop & Mobile Installers
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - 'v*'
+
+jobs:
+  desktop:
+    strategy:
+      matrix:
+        include:
+          - os: windows-latest
+            cmd: npm run package:win --workspace=@livechat/desktop
+          - os: macos-latest
+            cmd: npm run package:mac --workspace=@livechat/desktop
+          - os: ubuntu-latest
+            cmd: npm run package:linux --workspace=@livechat/desktop
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm install
+      - run: npm run build:shared
+      - run: npm run build:web
+      - run: ${{ matrix.cmd }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: desktop-${{ matrix.os }}
+          path: apps/desktop/release/*
+
+  mobile-eas:
+    runs-on: ubuntu-latest
+    if: ${{ secrets.EXPO_TOKEN != '' }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: expo/expo-github-action@v8
+        with:
+          eas-version: latest
+          token: ${{ secrets.EXPO_TOKEN }}
+      - run: npm install
+      - run: npx eas build --platform all --profile preview --non-interactive
+        working-directory: apps/mobile
