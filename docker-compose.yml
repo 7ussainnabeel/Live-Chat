@@ -77,7 +77,7 @@ services:
     depends_on:
       - backend
     ports:
-      - "80:80"
+      - "${WEB_PORT:-80}:80"
 
   waha:
     image: devlikeapro/waha:latest

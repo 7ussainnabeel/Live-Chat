@@ -132,6 +132,20 @@ else
   echo ".env already exists (preserving existing secrets)"
 fi
 
+# Auto-detect if host port 80 is already in use and fallback WEB_PORT to 8080
+CURRENT_WEB_PORT=$(grep '^WEB_PORT=' "$ROOT_DIR/.env" | cut -d= -f2- || echo "80")
+if [ "$CURRENT_WEB_PORT" = "80" ]; then
+  if (command -v ss >/dev/null 2>&1 && ss -tuln | grep -q ':80 ') || (command -v lsof >/dev/null 2>&1 && lsof -iTCP:80 -sTCP:LISTEN >/dev/null 2>&1); then
+    echo "Port 80 is already in use on this host — configuring WEB_PORT=8080 in .env"
+    if grep -q '^WEB_PORT=' "$ROOT_DIR/.env"; then
+      sed -i.bak 's/^WEB_PORT=.*/WEB_PORT=8080/' "$ROOT_DIR/.env"
+      rm -f "$ROOT_DIR/.env.bak"
+    else
+      echo "WEB_PORT=8080" >> "$ROOT_DIR/.env"
+    fi
+  fi
+fi
+
 # ----------------------------------------------------------------------------
 # 4. Install workspace Node.js dependencies & build shared/backend/web/widget
 # ----------------------------------------------------------------------------
@@ -171,6 +185,13 @@ source "$ROOT_DIR/.env"
 source "$ROOT_DIR/waha/.env"
 set +a
 
+WEB_PORT="${WEB_PORT:-80}"
+if [ "$WEB_PORT" = "80" ]; then
+  HOST_PORT_SUFFIX=""
+else
+  HOST_PORT_SUFFIX=":${WEB_PORT}"
+fi
+
 CREDENTIALS_FILE="$ROOT_DIR/credentials"
 EXPIRES_AT=$(date -u -d "+30 days" "+%Y-%m-%d %H:%M:%S UTC" 2>/dev/null || date -u -v+30d "+%Y-%m-%d %H:%M:%S UTC")
 
@@ -197,12 +218,12 @@ Local / LAN IP:      ${MACHINE_IP}
 Public IP:           ${PUBLIC_IP}
 
 --- Application & API Endpoints ---
-Web Workspace:       http://${MACHINE_IP}  (or http://localhost)
-Backend REST API:    http://${MACHINE_IP}/api
-Health Check:        http://${MACHINE_IP}/api/health
-WebSocket (WS):      ws://${MACHINE_IP}/ws
-Live-Chat Widget:    http://${MACHINE_IP}/widget.js
-Public API URL:      ${PUBLIC_API_URL:-http://${MACHINE_IP}}
+Web Workspace:       http://${MACHINE_IP}${HOST_PORT_SUFFIX}  (or http://localhost${HOST_PORT_SUFFIX})
+Backend REST API:    http://${MACHINE_IP}${HOST_PORT_SUFFIX}/api
+Health Check:        http://${MACHINE_IP}${HOST_PORT_SUFFIX}/api/health
+WebSocket (WS):      ws://${MACHINE_IP}${HOST_PORT_SUFFIX}/ws
+Live-Chat Widget:    http://${MACHINE_IP}${HOST_PORT_SUFFIX}/widget.js
+Public API URL:      ${PUBLIC_API_URL:-http://${MACHINE_IP}${HOST_PORT_SUFFIX}}
 
 --- PostgreSQL (pgvector) ---
 Host (Docker):       postgres:5432
@@ -269,12 +290,12 @@ echo -e " Local / LAN IP:      ${C_BOLD}${MACHINE_IP}${C_RESET}"
 echo -e " Public IP:           ${C_BOLD}${PUBLIC_IP}${C_RESET}"
 echo ""
 echo -e "${C_CYAN}--- Application & API Endpoints ---${C_RESET}"
-echo -e " Web Workspace:       ${C_BLUE}http://${MACHINE_IP}${C_RESET}  (or http://localhost)"
-echo -e " Backend REST API:    ${C_BLUE}http://${MACHINE_IP}/api${C_RESET}"
-echo -e " Health Check:        ${C_BLUE}http://${MACHINE_IP}/api/health${C_RESET}"
-echo -e " WebSocket (WS):      ${C_BLUE}ws://${MACHINE_IP}/ws${C_RESET}"
-echo -e " Live-Chat Widget:    ${C_BLUE}http://${MACHINE_IP}/widget.js${C_RESET}"
-echo -e " Public API URL:      ${C_BLUE}${PUBLIC_API_URL:-http://${MACHINE_IP}}${C_RESET}"
+echo -e " Web Workspace:       ${C_BLUE}http://${MACHINE_IP}${HOST_PORT_SUFFIX}${C_RESET}  (or http://localhost${HOST_PORT_SUFFIX})"
+echo -e " Backend REST API:    ${C_BLUE}http://${MACHINE_IP}${HOST_PORT_SUFFIX}/api${C_RESET}"
+echo -e " Health Check:        ${C_BLUE}http://${MACHINE_IP}${HOST_PORT_SUFFIX}/api/health${C_RESET}"
+echo -e " WebSocket (WS):      ${C_BLUE}ws://${MACHINE_IP}${HOST_PORT_SUFFIX}/ws${C_RESET}"
+echo -e " Live-Chat Widget:    ${C_BLUE}http://${MACHINE_IP}${HOST_PORT_SUFFIX}/widget.js${C_RESET}"
+echo -e " Public API URL:      ${C_BLUE}${PUBLIC_API_URL:-http://${MACHINE_IP}${HOST_PORT_SUFFIX}}${C_RESET}"
 echo ""
 echo -e "${C_CYAN}--- PostgreSQL (pgvector) ---${C_RESET}"
 echo -e " Host (Docker):       ${C_BOLD}postgres:5432${C_RESET}"
