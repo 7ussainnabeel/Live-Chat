@@ -18,6 +18,7 @@ mac:
     - zip
   category: public.app-category.business
 linux:
+  artifactName: "OmniChat-AI-${version}-${arch}.${ext}"
   target:
     - AppImage
     - deb
