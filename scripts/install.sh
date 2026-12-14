@@ -165,6 +165,14 @@ set +a
 CREDENTIALS_FILE="$ROOT_DIR/credentials"
 EXPIRES_AT=$(date -u -d "+30 days" "+%Y-%m-%d %H:%M:%S UTC" 2>/dev/null || date -u -v+30d "+%Y-%m-%d %H:%M:%S UTC")
 
+# Detect machine LAN IP and Public IP
+if [ "$OS" = "Darwin" ]; then
+  MACHINE_IP=$(ipconfig getifaddr en0 2>/dev/null || ipconfig getifaddr en1 2>/dev/null || ifconfig | awk '/inet / && $2 != "127.0.0.1" {print $2; exit}' || echo "127.0.0.1")
+else
+  MACHINE_IP=$(hostname -I 2>/dev/null | awk '{print $1}' || ip route get 1.1.1.1 2>/dev/null | awk '{print $7; exit}' || echo "127.0.0.1")
+fi
+PUBLIC_IP=$(curl -fsS --max-time 3 https://api.ipify.org 2>/dev/null || echo "Unavailable")
+
 cat > "$CREDENTIALS_FILE" <<EOF
 ====================================================================
  OmniChat AI — Service Credentials & Connection Details
@@ -175,13 +183,17 @@ cat > "$CREDENTIALS_FILE" <<EOF
  (scheduled deletion after: $EXPIRES_AT).
 ====================================================================
 
+--- Machine Network ---
+Local / LAN IP:      ${MACHINE_IP}
+Public IP:           ${PUBLIC_IP}
+
 --- Application & API Endpoints ---
-Web Workspace:       http://localhost
-Backend REST API:    http://localhost/api
-Health Check:        http://localhost/api/health
-WebSocket (WS):      ws://localhost/ws
-Live-Chat Widget:    http://localhost/widget.js
-Public API URL:      ${PUBLIC_API_URL:-http://localhost}
+Web Workspace:       http://${MACHINE_IP}  (or http://localhost)
+Backend REST API:    http://${MACHINE_IP}/api
+Health Check:        http://${MACHINE_IP}/api/health
+WebSocket (WS):      ws://${MACHINE_IP}/ws
+Live-Chat Widget:    http://${MACHINE_IP}/widget.js
+Public API URL:      ${PUBLIC_API_URL:-http://${MACHINE_IP}}
 
 --- PostgreSQL (pgvector) ---
 Host (Docker):       postgres:5432
@@ -224,8 +236,66 @@ if command -v crontab >/dev/null 2>&1; then
   (crontab -l 2>/dev/null | grep -vF "$CREDENTIALS_FILE" || true; echo "$CRON_CMD") | crontab - 2>/dev/null || true
 fi
 
-cat "$CREDENTIALS_FILE"
+# ANSI colors for terminal output (plain text remains in $CREDENTIALS_FILE)
+C_RESET='\033[0m'
+C_BOLD='\033[1m'
+C_CYAN='\033[1;36m'
+C_GREEN='\033[1;32m'
+C_YELLOW='\033[1;33m'
+C_MAGENTA='\033[1;35m'
+C_RED='\033[1;31m'
+C_BLUE='\033[1;34m'
+
 echo ""
-echo "NOTE: Credentials have been saved to: $CREDENTIALS_FILE (permissions 600)."
-echo "      Please save them in a secure place — this file will be deleted after 30 days ($EXPIRES_AT)."
-echo "=================================================="
+echo -e "${C_GREEN}====================================================================${C_RESET}"
+echo -e "${C_GREEN} OmniChat AI — Service Credentials & Connection Details${C_RESET}"
+echo -e "${C_GREEN}====================================================================${C_RESET}"
+echo -e "${C_RED} IMPORTANT SECURITY NOTICE:${C_RESET}"
+echo -e "${C_YELLOW} Save these credentials in a secure place (such as a password manager).${C_RESET}"
+echo -e "${C_YELLOW} File: ${C_BOLD}$CREDENTIALS_FILE${C_RESET}${C_YELLOW} (chmod 600)${C_RESET}"
+echo -e "${C_YELLOW} Automatically deleted after 30 days (${EXPIRES_AT}).${C_RESET}"
+echo ""
+echo -e "${C_CYAN}--- Machine Network ---${C_RESET}"
+echo -e " Local / LAN IP:      ${C_BOLD}${MACHINE_IP}${C_RESET}"
+echo -e " Public IP:           ${C_BOLD}${PUBLIC_IP}${C_RESET}"
+echo ""
+echo -e "${C_CYAN}--- Application & API Endpoints ---${C_RESET}"
+echo -e " Web Workspace:       ${C_BLUE}http://${MACHINE_IP}${C_RESET}  (or http://localhost)"
+echo -e " Backend REST API:    ${C_BLUE}http://${MACHINE_IP}/api${C_RESET}"
+echo -e " Health Check:        ${C_BLUE}http://${MACHINE_IP}/api/health${C_RESET}"
+echo -e " WebSocket (WS):      ${C_BLUE}ws://${MACHINE_IP}/ws${C_RESET}"
+echo -e " Live-Chat Widget:    ${C_BLUE}http://${MACHINE_IP}/widget.js${C_RESET}"
+echo -e " Public API URL:      ${C_BLUE}${PUBLIC_API_URL:-http://${MACHINE_IP}}${C_RESET}"
+echo ""
+echo -e "${C_CYAN}--- PostgreSQL (pgvector) ---${C_RESET}"
+echo -e " Host (Docker):       ${C_BOLD}postgres:5432${C_RESET}"
+echo -e " Database:            ${C_BOLD}${POSTGRES_DB:-livechat}${C_RESET}"
+echo -e " Username:            ${C_BOLD}${POSTGRES_USER:-livechat}${C_RESET}"
+echo -e " Password:            ${C_MAGENTA}${POSTGRES_PASSWORD}${C_RESET}"
+echo -e " DATABASE_URL:        ${C_MAGENTA}${DATABASE_URL}${C_RESET}"
+echo ""
+echo -e "${C_CYAN}--- Redis ---${C_RESET}"
+echo -e " Host (Docker):       ${C_BOLD}redis:6379${C_RESET}"
+echo -e " REDIS_URL:           ${C_BOLD}${REDIS_URL:-redis://redis:6379}${C_RESET}"
+echo ""
+echo -e "${C_CYAN}--- Security & Encryption Keys ---${C_RESET}"
+echo -e " JWT_SECRET:          ${C_MAGENTA}${JWT_SECRET}${C_RESET}"
+echo -e " ENCRYPTION_KEY:      ${C_MAGENTA}${ENCRYPTION_KEY}${C_RESET}"
+echo ""
+echo -e "${C_CYAN}--- WAHA (Self-Hosted WhatsApp) ---${C_RESET}"
+echo -e " Local URL:           ${C_BLUE}http://127.0.0.1:3000${C_RESET}"
+echo -e " Internal Docker URL: ${C_BLUE}http://waha:3000${C_RESET} (use this in Integrations UI)"
+echo -e " WAHA_API_KEY:        ${C_MAGENTA}${WAHA_API_KEY}${C_RESET}"
+echo -e " Engine:              ${C_BOLD}${WHATSAPP_DEFAULT_ENGINE:-NOWEB}${C_RESET}"
+echo -e " Sessions Folder:     ${C_BOLD}$ROOT_DIR/waha/sessions${C_RESET}"
+echo ""
+echo -e "${C_CYAN}--- Users & Initial Super Admin ---${C_RESET}"
+echo -e " No default hardcoded admin user is created for security."
+echo -e " Create your Super Admin & Organization at:"
+echo -e "   Web UI:  ${C_BLUE}http://${MACHINE_IP}${C_RESET} (click 'Create Workspace')"
+echo -e "   API:     ${C_BLUE}POST http://${MACHINE_IP}/api/auth/register${C_RESET}"
+echo ""
+echo -e "${C_CYAN}--- Config Files ---${C_RESET}"
+echo -e " Main env:            ${C_BOLD}$ROOT_DIR/.env${C_RESET}"
+echo -e " WAHA env:            ${C_BOLD}$ROOT_DIR/waha/.env${C_RESET}"
+echo -e "${C_GREEN}====================================================================${C_RESET}"
