@@ -4,6 +4,13 @@
     "slug": "omnichat-ai",
     "version": "1.0.0",
     "orientation": "portrait",
+    "icon": "./assets/icon.png",
+    "userInterfaceStyle": "automatic",
+    "splash": {
+      "image": "./assets/splash-icon.png",
+      "resizeMode": "contain",
+      "backgroundColor": "#0F172A"
+    },
     "platforms": ["ios", "android"],
     "ios": {
       "bundleIdentifier": "com.omnichat.mobile",
@@ -15,6 +22,10 @@
     },
     "android": {
       "package": "com.omnichat.mobile",
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/adaptive-icon.png",
+        "backgroundColor": "#1E3A8A"
+      },
       "permissions": ["CAMERA", "USE_BIOMETRIC", "USE_FINGERPRINT"]
     },
     "plugins": [

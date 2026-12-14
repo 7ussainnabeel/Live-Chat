@@ -1,17 +1,16 @@
-import React, { useEffect, useState, useCallback } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
-  FlatList,
+  Image,
   Platform,
   SafeAreaView,
+  StatusBar,
   StyleSheet,
-  Text,
-  TextInput,
-  TouchableOpacity,
   View,
+  useColorScheme,
 } from 'react-native';
-import { CameraView, useCameraPermissions } from 'expo-camera';
+import { useCameraPermissions } from 'expo-camera';
 import * as LocalAuthentication from 'expo-local-authentication';
 import * as Notifications from 'expo-notifications';
 import AsyncStorage from '@react-native-async-storage/async-storage';
@@ -26,25 +25,17 @@ import {
   saveTokens,
   setApiBaseUrl,
 } from './src/services/api';
-
-interface ConversationRow {
-  id: string;
-  channelType: string;
-  ownership: string;
-  lastMessagePreview?: string;
-  unreadCount: number;
-  customer: { name: string };
-}
-
-interface MessageRow {
-  id: string;
-  senderType: string;
-  content: string;
-  isAiGenerated: boolean;
-  createdAt: string;
-}
+import { getTheme } from './src/theme';
+import { ConversationRow, MessageRow } from './src/types';
+import { LoginScreen } from './src/screens/LoginScreen';
+import { QrScannerScreen } from './src/screens/QrScannerScreen';
+import { InboxScreen } from './src/screens/InboxScreen';
+import { ChatScreen } from './src/screens/ChatScreen';
 
 export default function App() {
+  const scheme = useColorScheme();
+  const theme = getTheme(scheme);
+
   const [token, setToken] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [serverUrl, setServerUrl] = useState('http://localhost:3001');
@@ -59,11 +50,16 @@ export default function App() {
 
   // Inbox & Chat state
   const [conversations, setConversations] = useState<ConversationRow[]>([]);
+  const [refreshing, setRefreshing] = useState(false);
   const [selectedConvo, setSelectedConvo] = useState<ConversationRow | null>(null);
   const [messages, setMessages] = useState<MessageRow[]>([]);
   const [draft, setDraft] = useState('');
   const [copilotText, setCopilotText] = useState<string | null>(null);
   const [socket, setSocket] = useState<Socket | null>(null);
+  const [isConnected, setIsConnected] = useState(false);
+
+  const selectedConvoRef = useRef<ConversationRow | null>(null);
+  selectedConvoRef.current = selectedConvo;
 
   const loadInbox = useCallback(async () => {
     try {
@@ -76,6 +72,15 @@ export default function App() {
       if (cached) setConversations(JSON.parse(cached));
     }
   }, []);
+
+  const handleRefresh = useCallback(async () => {
+    setRefreshing(true);
+    try {
+      await loadInbox();
+    } finally {
+      setRefreshing(false);
+    }
+  }, [loadInbox]);
 
   const loadConversation = useCallback(async (conv: ConversationRow) => {
     setSelectedConvo(conv);
@@ -114,7 +119,10 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    if (!token) return;
+    if (!token) {
+      setIsConnected(false);
+      return;
+    }
     loadInbox();
 
     let activeSocket: Socket | null = null;
@@ -124,13 +132,15 @@ export default function App() {
         auth: { token },
         transports: ['websocket', 'polling'],
       });
+      activeSocket.on('connect', () => setIsConnected(true));
+      activeSocket.on('disconnect', () => setIsConnected(false));
       activeSocket.on('message:created', () => {
         loadInbox();
-        if (selectedConvo) loadConversation(selectedConvo);
+        if (selectedConvoRef.current) loadConversation(selectedConvoRef.current);
       });
       activeSocket.on('conversation:updated', () => loadInbox());
       activeSocket.on('ai:copilot_suggestion', (d: { conversationId: string; suggestedText: string }) => {
-        if (selectedConvo?.id === d.conversationId) {
+        if (selectedConvoRef.current?.id === d.conversationId) {
           setCopilotText(d.suggestedText);
         }
       });
@@ -157,7 +167,7 @@ export default function App() {
     return () => {
       activeSocket?.disconnect();
     };
-  }, [token, loadInbox, loadConversation, selectedConvo]);
+  }, [token, loadInbox, loadConversation]);
 
   const handleLogin = async () => {
     try {
@@ -232,13 +242,24 @@ export default function App() {
       });
       await loadConversation(selectedConvo);
     } catch {
+      const nowIso = new Date().toISOString();
       await enqueueOfflineMessage({
         conversationId: selectedConvo.id,
         content: text,
         clientTempId,
-        createdAt: new Date().toISOString(),
+        createdAt: nowIso,
       });
-      Alert.alert('Offline', 'Message queued and will sync automatically when online.');
+      setMessages((prev) => [
+        ...prev,
+        {
+          id: clientTempId,
+          senderType: 'AGENT',
+          content: text,
+          isAiGenerated: false,
+          createdAt: nowIso,
+          pending: true,
+        },
+      ]);
     }
   };
 
@@ -248,245 +269,101 @@ export default function App() {
       method: 'PATCH',
       body: JSON.stringify({ ownership: 'HUMAN', requiresHumanAttention: false }),
     });
-    await loadConversation(selectedConvo);
+    const updated = { ...selectedConvo, ownership: 'HUMAN' };
+    await loadConversation(updated);
   };
 
-  if (loading) {
-    return (
-      <SafeAreaView style={styles.center}>
-        <ActivityIndicator size="large" color="#2563EB" />
-      </SafeAreaView>
-    );
-  }
-
-  if (showScanner) {
-    if (!permission?.granted) {
-      return (
-        <SafeAreaView style={styles.center}>
-          <Text style={styles.title}>Camera Permission Required</Text>
-          <TouchableOpacity style={styles.primaryBtn} onPress={requestPermission}>
-            <Text style={styles.btnText}>Grant Camera Access</Text>
-          </TouchableOpacity>
-          <TouchableOpacity onPress={() => setShowScanner(false)} style={{ marginTop: 12 }}>
-            <Text style={styles.link}>Cancel</Text>
-          </TouchableOpacity>
-        </SafeAreaView>
-      );
-    }
-    return (
-      <SafeAreaView style={{ flex: 1 }}>
-        <CameraView
-          style={{ flex: 1 }}
-          barcodeScannerSettings={{ barcodeTypes: ['qr'] }}
-          onBarcodeScanned={handleQrScanned}
-        />
-        <TouchableOpacity style={styles.cancelScanBtn} onPress={() => setShowScanner(false)}>
-          <Text style={styles.btnText}>Cancel</Text>
-        </TouchableOpacity>
-      </SafeAreaView>
-    );
-  }
-
-  if (!token) {
-    return (
-      <SafeAreaView style={styles.container}>
-        <Text style={styles.title}>OmniChat AI Mobile</Text>
-        <TextInput
-          style={styles.input}
-          value={serverUrl}
-          onChangeText={setServerUrl}
-          placeholder="Backend URL (https://...)"
-          autoCapitalize="none"
-        />
-
-        {scannedToken ? (
-          <View style={styles.card}>
-            <Text style={styles.subtitle}>Confirm Device Pairing</Text>
-            <TextInput
-              style={styles.input}
-              secureTextEntry
-              value={pairingPassword}
-              onChangeText={setPairingPassword}
-              placeholder="Enter your account password"
-            />
-            <TouchableOpacity style={styles.primaryBtn} onPress={confirmQrPairing}>
-              <Text style={styles.btnText}>Approve & Link Device</Text>
-            </TouchableOpacity>
-          </View>
-        ) : (
-          <>
-            <TextInput
-              style={styles.input}
-              value={email}
-              onChangeText={setEmail}
-              placeholder="Email"
-              autoCapitalize="none"
-            />
-            <TextInput
-              style={styles.input}
-              secureTextEntry
-              value={password}
-              onChangeText={setPassword}
-              placeholder="Password"
-            />
-            <TouchableOpacity style={styles.primaryBtn} onPress={handleLogin}>
-              <Text style={styles.btnText}>Sign In</Text>
-            </TouchableOpacity>
-            <TouchableOpacity style={styles.secondaryBtn} onPress={() => setShowScanner(true)}>
-              <Text style={styles.secondaryBtnText}>Link Existing Device (Scan QR)</Text>
-            </TouchableOpacity>
-          </>
-        )}
-      </SafeAreaView>
-    );
-  }
-
-  if (selectedConvo) {
-    return (
-      <SafeAreaView style={styles.flex}>
-        <View style={styles.header}>
-          <TouchableOpacity onPress={() => setSelectedConvo(null)}>
-            <Text style={styles.link}>← Inbox</Text>
-          </TouchableOpacity>
-          <Text style={styles.headerTitle}>{selectedConvo.customer.name}</Text>
-          {selectedConvo.ownership !== 'HUMAN' && (
-            <TouchableOpacity onPress={takeOverFromAi} style={styles.takeoverBtn}>
-              <Text style={{ color: '#fff', fontSize: 11, fontWeight: '600' }}>Take Over</Text>
-            </TouchableOpacity>
-          )}
-        </View>
-
-        <FlatList
-          data={messages}
-          keyExtractor={(m) => m.id}
-          contentContainerStyle={{ padding: 12 }}
-          renderItem={({ item }) => (
-            <View
-              style={[
-                styles.msgBubble,
-                item.senderType === 'CUSTOMER' ? styles.customerBubble : styles.agentBubble,
-              ]}
-            >
-              {item.isAiGenerated && <Text style={styles.aiTag}>AI Assistant</Text>}
-              <Text style={item.senderType === 'CUSTOMER' ? { color: '#0f172a' } : { color: '#fff' }}>
-                {item.content}
-              </Text>
-            </View>
-          )}
-        />
-
-        {copilotText && (
-          <View style={styles.copilotBox}>
-            <Text style={{ fontSize: 12, fontWeight: '600', marginBottom: 4 }}>AI Copilot Suggestion</Text>
-            <Text style={{ fontSize: 12 }}>{copilotText}</Text>
-            <TouchableOpacity
-              onPress={() => {
-                setDraft(copilotText);
-                setCopilotText(null);
-              }}
-              style={{ marginTop: 6 }}
-            >
-              <Text style={styles.link}>Use Suggestion</Text>
-            </TouchableOpacity>
-          </View>
-        )}
-
-        <View style={styles.composer}>
-          <TextInput
-            style={styles.composerInput}
-            value={draft}
-            onChangeText={(txt) => {
-              setDraft(txt);
-              AsyncStorage.setItem(`draft_${selectedConvo.id}`, txt);
-            }}
-            placeholder="Reply..."
-          />
-          <TouchableOpacity style={styles.sendBtn} onPress={sendMessage}>
-            <Text style={styles.btnText}>Send</Text>
-          </TouchableOpacity>
-        </View>
-      </SafeAreaView>
-    );
-  }
+  const handleLogout = async () => {
+    socket?.disconnect();
+    await clearTokens();
+    setSelectedConvo(null);
+    setToken(null);
+  };
 
   return (
-    <SafeAreaView style={styles.flex}>
-      <View style={styles.header}>
-        <Text style={styles.headerTitle}>Unified Inbox</Text>
-        <TouchableOpacity
-          onPress={async () => {
-            socket?.disconnect();
-            await clearTokens();
-            setToken(null);
-          }}
-        >
-          <Text style={{ color: '#ef4444', fontWeight: '600' }}>Logout</Text>
-        </TouchableOpacity>
-      </View>
-
-      <FlatList
-        data={conversations}
-        keyExtractor={(c) => c.id}
-        onRefresh={loadInbox}
-        refreshing={false}
-        renderItem={({ item }) => (
-          <TouchableOpacity style={styles.convoRow} onPress={() => loadConversation(item)}>
-            <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}>
-              <Text style={{ fontWeight: '700', fontSize: 15 }}>{item.customer.name}</Text>
-              <Text style={{ fontSize: 11, color: '#2563EB' }}>{item.channelType}</Text>
-            </View>
-            <Text numberOfLines={1} style={{ color: '#64748b', marginTop: 4 }}>
-              {item.lastMessagePreview || 'No messages yet'}
-            </Text>
-            <Text style={{ fontSize: 11, color: '#94a3b8', marginTop: 4 }}>
-              Owner: {item.ownership} {item.unreadCount > 0 ? `• ${item.unreadCount} unread` : ''}
-            </Text>
-          </TouchableOpacity>
-        )}
+    <View style={{ flex: 1, backgroundColor: theme.bg }}>
+      <StatusBar
+        barStyle={showScanner ? 'light-content' : theme.isDark ? 'light-content' : 'dark-content'}
+        backgroundColor={theme.surface}
       />
-    </SafeAreaView>
+
+      {loading ? (
+        <SafeAreaView style={[styles.splashCenter, { backgroundColor: theme.bg }]}>
+          <Image source={require('./assets/icon.png')} style={styles.splashLogo} />
+          <ActivityIndicator size="small" color={theme.primary} style={{ marginTop: 18 }} />
+        </SafeAreaView>
+      ) : showScanner ? (
+        <QrScannerScreen
+          theme={theme}
+          hasPermission={Boolean(permission?.granted)}
+          onRequestPermission={requestPermission}
+          onScanned={handleQrScanned}
+          onClose={() => setShowScanner(false)}
+        />
+      ) : !token ? (
+        <LoginScreen
+          theme={theme}
+          serverUrl={serverUrl}
+          onChangeServerUrl={setServerUrl}
+          email={email}
+          onChangeEmail={setEmail}
+          password={password}
+          onChangePassword={setPassword}
+          scannedToken={scannedToken}
+          pairingPassword={pairingPassword}
+          onChangePairingPassword={setPairingPassword}
+          onLogin={handleLogin}
+          onConfirmPairing={confirmQrPairing}
+          onCancelPairing={() => {
+            setScannedToken(null);
+            setPairingPassword('');
+          }}
+          onOpenScanner={() => setShowScanner(true)}
+        />
+      ) : selectedConvo ? (
+        <ChatScreen
+          theme={theme}
+          conversation={selectedConvo}
+          messages={messages}
+          draft={draft}
+          copilotText={copilotText}
+          onChangeDraft={(txt) => {
+            setDraft(txt);
+            AsyncStorage.setItem(`draft_${selectedConvo.id}`, txt);
+          }}
+          onSend={sendMessage}
+          onBack={() => setSelectedConvo(null)}
+          onTakeOver={takeOverFromAi}
+          onUseCopilot={(text) => {
+            setDraft(text);
+            setCopilotText(null);
+          }}
+          onDismissCopilot={() => setCopilotText(null)}
+        />
+      ) : (
+        <InboxScreen
+          theme={theme}
+          conversations={conversations}
+          refreshing={refreshing}
+          isConnected={isConnected}
+          onRefresh={handleRefresh}
+          onSelectConversation={loadConversation}
+          onLogout={handleLogout}
+        />
+      )}
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
-  flex: { flex: 1, backgroundColor: '#f8fafc' },
-  center: { flex: 1, justifyContent: 'center', alignItems: 'center', padding: 24 },
-  container: { flex: 1, justifyContent: 'center', padding: 24, backgroundColor: '#f8fafc' },
-  title: { fontSize: 24, fontWeight: '800', marginBottom: 20, color: '#0f172a' },
-  subtitle: { fontSize: 16, fontWeight: '700', marginBottom: 12 },
-  card: { backgroundColor: '#fff', padding: 16, borderRadius: 12, borderWidth: 1, borderColor: '#e2e8f0' },
-  input: {
-    backgroundColor: '#fff',
-    borderWidth: 1,
-    borderColor: '#cbd5e1',
-    borderRadius: 10,
-    padding: 12,
-    marginBottom: 12,
-  },
-  primaryBtn: { backgroundColor: '#2563EB', padding: 14, borderRadius: 10, alignItems: 'center', marginBottom: 10 },
-  secondaryBtn: { borderWidth: 1, borderColor: '#2563EB', padding: 14, borderRadius: 10, alignItems: 'center' },
-  btnText: { color: '#fff', fontWeight: '700' },
-  secondaryBtnText: { color: '#2563EB', fontWeight: '700' },
-  link: { color: '#2563EB', fontWeight: '600' },
-  header: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
+  splashCenter: {
+    flex: 1,
     alignItems: 'center',
-    padding: 14,
-    backgroundColor: '#fff',
-    borderBottomWidth: 1,
-    borderBottomColor: '#e2e8f0',
+    justifyContent: 'center',
   },
-  headerTitle: { fontSize: 17, fontWeight: '700' },
-  convoRow: { padding: 14, backgroundColor: '#fff', borderBottomWidth: 1, borderBottomColor: '#e2e8f0' },
-  msgBubble: { padding: 10, borderRadius: 12, marginBottom: 8, maxWidth: '80%' },
-  customerBubble: { alignSelf: 'flex-start', backgroundColor: '#fff', borderWidth: 1, borderColor: '#e2e8f0' },
-  agentBubble: { alignSelf: 'flex-end', backgroundColor: '#2563EB' },
-  aiTag: { fontSize: 10, color: '#e0e7ff', marginBottom: 2 },
-  composer: { flexDirection: 'row', padding: 10, backgroundColor: '#fff', borderTopWidth: 1, borderTopColor: '#e2e8f0' },
-  composerInput: { flex: 1, borderWidth: 1, borderColor: '#cbd5e1', borderRadius: 8, paddingHorizontal: 10, marginRight: 8 },
-  sendBtn: { backgroundColor: '#2563EB', paddingHorizontal: 16, justifyContent: 'center', borderRadius: 8 },
-  takeoverBtn: { backgroundColor: '#f59e0b', paddingHorizontal: 10, paddingVertical: 6, borderRadius: 8 },
-  copilotBox: { margin: 10, padding: 10, backgroundColor: '#ede9fe', borderRadius: 10 },
-  cancelScanBtn: { position: 'absolute', bottom: 40, alignSelf: 'center', backgroundColor: '#0f172a', paddingHorizontal: 24, paddingVertical: 12, borderRadius: 99 },
+  splashLogo: {
+    width: 84,
+    height: 84,
+    borderRadius: 24,
+  },
 });
