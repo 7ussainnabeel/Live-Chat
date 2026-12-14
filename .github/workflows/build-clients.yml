@@ -58,8 +58,9 @@ jobs:
         working-directory: apps/mobile
         run: |
           npx expo prebuild --platform android --non-interactive
+          echo "android.kotlinVersion=1.9.25" >> android/gradle.properties
           cd android
-          ./gradlew assembleRelease
+          ./gradlew assembleRelease -Pandroid.kotlinVersion=1.9.25
           cp app/build/outputs/apk/release/*.apk ../OmniChatAI-android.apk
       - uses: actions/upload-artifact@v5
         with:
