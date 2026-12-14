@@ -50,6 +50,8 @@ jobs:
           distribution: 'temurin'
           java-version: '17'
       - uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools
       - run: npm install --workspace=@livechat/shared --workspace=@livechat/mobile
       - run: npm run build:shared
       - name: Prebuild & Build Android APK
