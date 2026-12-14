@@ -13,6 +13,7 @@
     "@livechat/shared": "*",
     "@react-native-async-storage/async-storage": "2.1.0",
     "expo": "~52.0.0",
+    "expo-asset": "~11.0.0",
     "expo-camera": "~16.0.0",
     "expo-local-authentication": "~15.0.0",
     "expo-notifications": "~0.29.0",
