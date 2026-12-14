@@ -2,7 +2,8 @@
   "name": "@livechat/desktop",
   "version": "1.0.0",
   "description": "OmniChat AI Desktop Client (Windows, macOS, Linux)",
-  "author": "OmniChat AI",
+  "author": "OmniChat AI <support@omnichat.local>",
+  "license": "MIT",
   "private": true,
   "main": "dist/main.js",
   "scripts": {

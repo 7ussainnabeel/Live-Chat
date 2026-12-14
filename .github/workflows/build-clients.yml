@@ -9,6 +9,7 @@ on:
 jobs:
   desktop:
     strategy:
+      fail-fast: false
       matrix:
         include:
           - os: windows-latest
@@ -23,7 +24,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - run: npm install
+      - run: npm install --workspace=@livechat/shared --workspace=@livechat/web --workspace=@livechat/desktop
       - run: npm run build:shared
       - run: npm run build:web
       - run: ${{ matrix.cmd }}
