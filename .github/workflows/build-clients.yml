@@ -27,6 +27,11 @@ jobs:
       - run: npm install --workspace=@livechat/shared --workspace=@livechat/web --workspace=@livechat/desktop
       - run: npm run build:shared
       - run: npm run build:web
+      - name: Copy web dist into desktop
+        shell: bash
+        run: |
+          rm -rf apps/desktop/web-dist
+          cp -r apps/web/dist apps/desktop/web-dist
       - run: ${{ matrix.cmd }}
       - uses: actions/upload-artifact@v4
         with:

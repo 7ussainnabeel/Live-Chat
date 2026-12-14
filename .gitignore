@@ -10,6 +10,8 @@ out/
 .next/
 .expo/
 web-build/
+apps/desktop/web-dist/
+apps/desktop/release/
 
 # Environment & Secrets
 .env

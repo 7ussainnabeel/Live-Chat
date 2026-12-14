@@ -10,6 +10,7 @@ import {
 } from 'electron';
 import { autoUpdater } from 'electron-updater';
 import * as path from 'path';
+import * as fs from 'fs';
 
 let mainWindow: BrowserWindow | null = null;
 let tray: Tray | null = null;
@@ -18,6 +19,10 @@ let isQuitting = false;
 function getAppUrl(): string {
   if (process.env.DESKTOP_WEB_URL) {
     return process.env.DESKTOP_WEB_URL;
+  }
+  const packagedPath = path.resolve(__dirname, '../web-dist/index.html');
+  if (fs.existsSync(packagedPath)) {
+    return `file://${packagedPath}`;
   }
   return `file://${path.resolve(__dirname, '../../web/dist/index.html')}`;
 }

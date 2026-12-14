@@ -8,6 +8,9 @@ echo "Building shared & web frontend..."
 npm run build:shared
 npm run build:web
 
+rm -rf apps/desktop/web-dist
+cp -r apps/web/dist apps/desktop/web-dist
+
 echo "Building desktop TypeScript..."
 npm run build:desktop
 
