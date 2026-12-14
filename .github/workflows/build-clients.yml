@@ -33,32 +33,63 @@ jobs:
           name: desktop-${{ matrix.os }}
           path: apps/desktop/release/*
 
-  release:
-    needs: desktop
-    if: ${{ !cancelled() && (needs.desktop.result == 'success' || needs.desktop.result == 'failure') }}
+  mobile-android:
     runs-on: ubuntu-latest
-    permissions:
-      contents: write
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
         with:
-          path: release-artifacts
-          pattern: desktop-*
-          merge-multiple: true
-      - name: Create GitHub Release
-        uses: softprops/action-gh-release@v2
+          node-version: '22'
+      - uses: actions/setup-java@v4
         with:
-          tag_name: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || format('v1.0.0-build.{0}', github.run_number) }}
-          name: OmniChat AI ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || format('v1.0.0-build.{0}', github.run_number) }}
-          generate_release_notes: true
-          files: |
-            release-artifacts/*.exe
-            release-artifacts/*.dmg
-            release-artifacts/*.zip
-            release-artifacts/*.AppImage
-            release-artifacts/*.deb
-            release-artifacts/*.yml
-            release-artifacts/*.blockmap
+          distribution: 'temurin'
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+      - run: npm install --workspace=@livechat/shared --workspace=@livechat/mobile
+      - run: npm run build:shared
+      - name: Prebuild & Build Android APK
+        working-directory: apps/mobile
+        run: |
+          npx expo prebuild --platform android --non-interactive
+          cd android
+          ./gradlew assembleRelease
+          cp app/build/outputs/apk/release/*.apk ../OmniChatAI-android.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mobile-android-apk
+          path: apps/mobile/OmniChatAI-android.apk
+
+  mobile-ios:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm install --workspace=@livechat/shared --workspace=@livechat/mobile
+      - run: npm run build:shared
+      - name: Prebuild & Build Unsigned iOS IPA
+        working-directory: apps/mobile
+        run: |
+          npx expo prebuild --platform ios --non-interactive
+          cd ios
+          pod install
+          xcodebuild -workspace *.xcworkspace \
+            -scheme OmniChatAI \
+            -configuration Release \
+            -sdk iphoneos \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            build
+          mkdir -p Payload
+          cp -r build/Build/Products/Release-iphoneos/*.app Payload/
+          zip -r ../OmniChatAI-ios-unsigned.ipa Payload
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mobile-ios-ipa
+          path: apps/mobile/OmniChatAI-ios-unsigned.ipa
 
   mobile-eas:
     runs-on: ubuntu-latest
@@ -76,15 +107,43 @@ jobs:
             echo "enabled=true" >> "$GITHUB_OUTPUT"
           else
             echo "enabled=false" >> "$GITHUB_OUTPUT"
-            echo "Skipping EAS mobile build because EXPO_TOKEN secret is not set."
+            echo "Skipping EAS cloud build (EXPO_TOKEN not set). Local APK/IPA jobs still run."
           fi
       - uses: expo/expo-github-action@v8
         if: steps.check_expo.outputs.enabled == 'true'
         with:
           eas-version: latest
           token: ${{ secrets.EXPO_TOKEN }}
-      - run: npm install
+      - run: npm install --workspace=@livechat/shared --workspace=@livechat/mobile
         if: steps.check_expo.outputs.enabled == 'true'
       - run: npx eas build --platform all --profile preview --non-interactive
         if: steps.check_expo.outputs.enabled == 'true'
         working-directory: apps/mobile
+
+  release:
+    needs: [desktop, mobile-android, mobile-ios]
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: release-artifacts
+          merge-multiple: true
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || format('v1.0.0-build.{0}', github.run_number) }}
+          name: OmniChat AI ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || format('v1.0.0-build.{0}', github.run_number) }}
+          generate_release_notes: true
+          files: |
+            release-artifacts/*.exe
+            release-artifacts/*.dmg
+            release-artifacts/*.zip
+            release-artifacts/*.AppImage
+            release-artifacts/*.deb
+            release-artifacts/*.apk
+            release-artifacts/*.ipa
+            release-artifacts/*.yml
+            release-artifacts/*.blockmap
