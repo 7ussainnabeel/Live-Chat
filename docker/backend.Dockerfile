@@ -23,4 +23,4 @@ COPY --from=builder /app/apps/backend/prisma ./apps/backend/prisma
 COPY --from=builder /app/apps/backend/package.json ./apps/backend/
 RUN mkdir -p /app/uploads
 EXPOSE 3001
-CMD ["sh", "-c", "npx prisma migrate deploy --schema=apps/backend/prisma/schema.prisma || npx prisma db push --schema=apps/backend/prisma/schema.prisma && node apps/backend/dist/main.js"]
+CMD ["sh", "-c", "./node_modules/.bin/prisma db push --skip-generate --schema=apps/backend/prisma/schema.prisma && node apps/backend/dist/main.js"]

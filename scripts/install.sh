@@ -166,7 +166,11 @@ else
 fi
 
 $COMPOSE_CMD build
-$COMPOSE_CMD up -d
+if ! $COMPOSE_CMD up -d; then
+  echo "ERROR: Docker Compose failed to start. Recent backend logs:"
+  $COMPOSE_CMD logs --tail=50 backend || true
+  exit 1
+fi
 
 echo "Waiting for services to initialize..."
 sleep 10
