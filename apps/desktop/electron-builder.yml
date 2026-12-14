@@ -1,6 +1,7 @@
 appId: com.omnichat.desktop
 productName: OmniChat AI
 electronVersion: "33.4.11"
+npmRebuild: false
 directories:
   output: release
 files:
