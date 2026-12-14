@@ -52,6 +52,14 @@ jobs:
       - uses: android-actions/setup-android@v3
         with:
           packages: platform-tools
+      - uses: actions/cache@v5
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-android-${{ hashFiles('apps/mobile/package.json') }}
+          restore-keys: |
+            gradle-android-
       - run: npm install --workspace=@livechat/shared --workspace=@livechat/mobile
       - run: npm run build:shared
       - name: Prebuild & Build Android APK
@@ -60,7 +68,12 @@ jobs:
           npx expo prebuild --platform android --non-interactive
           echo "android.kotlinVersion=1.9.25" >> android/gradle.properties
           cd android
-          ./gradlew assembleRelease -Pandroid.kotlinVersion=1.9.25
+          for attempt in 1 2 3; do
+            ./gradlew assembleRelease -Pandroid.kotlinVersion=1.9.25 && break
+            if [ "$attempt" -eq 3 ]; then exit 1; fi
+            echo "Gradle build failed (attempt $attempt), retrying in 15s..."
+            sleep 15
+          done
           cp app/build/outputs/apk/release/*.apk ../OmniChatAI-android.apk
       - uses: actions/upload-artifact@v5
         with:
