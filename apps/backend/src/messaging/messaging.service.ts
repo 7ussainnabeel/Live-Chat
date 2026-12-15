@@ -135,11 +135,18 @@ export class MessagingService {
         },
       });
     } else {
+      const rawExternalDigits = input.customerExternalId.split('@')[0].replace(/\D/g, '');
+      const hasBogusLidPhone =
+        input.customerExternalId.endsWith('@lid') &&
+        rawExternalDigits &&
+        customer.phone === `+${rawExternalDigits}`;
       await this.prisma.customer.update({
         where: { id: customer.id },
         data: {
           lastInteractionAt: new Date(),
-          ...(!customer.phone && input.customerPhone ? { phone: input.customerPhone } : {}),
+          ...((!customer.phone || hasBogusLidPhone) && input.customerPhone
+            ? { phone: input.customerPhone }
+            : {}),
         },
       });
     }

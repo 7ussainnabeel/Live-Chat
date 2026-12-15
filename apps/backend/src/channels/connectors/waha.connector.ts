@@ -129,23 +129,48 @@ export class WahaConnector implements ChannelConnector {
     const session = config.sessionName || 'default';
     if (!serverUrl || !lid) return null;
 
+    // 1. Try WAHA LIDs mapping endpoint (/api/{session}/lids/{lid})
     try {
       const res = await this.fetchWaha(
         serverUrl,
         `/api/${encodeURIComponent(session)}/lids/${encodeURIComponent(lid)}`,
         { headers: this.headers(credentials.apiKey) },
       );
-      if (!res.ok) return null;
-      const data = (await res.json()) as { pn?: string };
-      const pn = String(data.pn || '');
-      if (pn && (pn.endsWith('@c.us') || pn.endsWith('@s.whatsapp.net'))) {
-        const digits = pn.split('@')[0].replace(/\D/g, '');
-        return digits || null;
+      if (res.ok) {
+        const data = (await res.json()) as { pn?: string; phoneNumber?: string; number?: string };
+        const raw = String(data.pn || data.phoneNumber || data.number || '');
+        if (raw) {
+          const digits = raw.split('@')[0].replace(/\D/g, '');
+          if (digits) return digits;
+        }
       }
-      return null;
     } catch {
-      return null;
+      // fall through to contacts lookup
     }
+
+    // 2. Fallback: WAHA Contacts endpoint (/api/contacts?contactId=...&session=...)
+    try {
+      const res = await this.fetchWaha(
+        serverUrl,
+        `/api/contacts?contactId=${encodeURIComponent(lid)}&session=${encodeURIComponent(session)}`,
+        { headers: this.headers(credentials.apiKey) },
+      );
+      if (res.ok) {
+        const data = (await res.json()) as { number?: string; id?: string };
+        const candidate = String(data.number || '');
+        const digits = candidate.replace(/\D/g, '');
+        if (digits) return digits;
+        const idStr = String(data.id || '');
+        if (idStr.endsWith('@c.us') || idStr.endsWith('@s.whatsapp.net')) {
+          const idDigits = idStr.split('@')[0].replace(/\D/g, '');
+          if (idDigits) return idDigits;
+        }
+      }
+    } catch {
+      // ignore
+    }
+
+    return null;
   }
 
   async sendMessage(params: {
