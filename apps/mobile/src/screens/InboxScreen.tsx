@@ -19,7 +19,7 @@ import { getChannelMeta } from '../components/ChannelBadge';
 import { ThemeColors } from '../theme';
 import { ConversationRow } from '../types';
 
-type FilterKey = 'ALL' | 'UNREAD' | 'AI' | 'HUMAN';
+type FilterKey = 'ALL' | 'UNREAD' | 'AI' | 'HUMAN' | 'ATTENTION' | 'RESOLVED';
 
 interface InboxScreenProps {
   theme: ThemeColors;
@@ -68,6 +68,8 @@ export function InboxScreen({
       if (filter === 'UNREAD' && c.unreadCount <= 0) return false;
       if (filter === 'AI' && c.ownership !== 'AI') return false;
       if (filter === 'HUMAN' && c.ownership !== 'HUMAN') return false;
+      if (filter === 'ATTENTION' && !c.requiresHumanAttention && c.ownership !== 'PENDING_HANDOVER') return false;
+      if (filter === 'RESOLVED' && c.status !== 'RESOLVED') return false;
       if (!q) return true;
       return (
         c.customer.name.toLowerCase().includes(q) ||
@@ -80,8 +82,10 @@ export function InboxScreen({
   const filters: { key: FilterKey; label: string }[] = [
     { key: 'ALL', label: `All (${conversations.length})` },
     { key: 'UNREAD', label: `Unread${totalUnread > 0 ? ` (${totalUnread})` : ''}` },
+    { key: 'ATTENTION', label: 'Attention' },
     { key: 'AI', label: 'AI Managed' },
     { key: 'HUMAN', label: 'Human' },
+    { key: 'RESOLVED', label: 'Resolved' },
   ];
 
   return (

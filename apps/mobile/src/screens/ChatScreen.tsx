@@ -1,9 +1,10 @@
-import React, { useRef } from 'react';
+import React, { useRef, useState } from 'react';
 import {
   FlatList,
   KeyboardAvoidingView,
   Platform,
   SafeAreaView,
+  ScrollView,
   StatusBar,
   StyleSheet,
   Text,
@@ -15,12 +16,13 @@ import { Ionicons } from '@expo/vector-icons';
 import { Avatar } from '../components/Avatar';
 import { getChannelMeta } from '../components/ChannelBadge';
 import { ThemeColors, cardShadow } from '../theme';
-import { ConversationRow, MessageRow } from '../types';
+import { ConversationRow, InternalNoteRow, MessageRow } from '../types';
 
 interface ChatScreenProps {
   theme: ThemeColors;
   conversation: ConversationRow;
   messages: MessageRow[];
+  notes: InternalNoteRow[];
   draft: string;
   copilotText: string | null;
   onChangeDraft: (text: string) => void;
@@ -28,6 +30,8 @@ interface ChatScreenProps {
   onBack: () => void;
   onTakeOver: () => void;
   onReturnToAi: () => void;
+  onResolve: () => void;
+  onAddNote: (content: string) => Promise<void>;
   onUseCopilot: (text: string) => void;
   onDismissCopilot: () => void;
 }
@@ -42,6 +46,7 @@ export function ChatScreen({
   theme,
   conversation,
   messages,
+  notes,
   draft,
   copilotText,
   onChangeDraft,
@@ -49,10 +54,14 @@ export function ChatScreen({
   onBack,
   onTakeOver,
   onReturnToAi,
+  onResolve,
+  onAddNote,
   onUseCopilot,
   onDismissCopilot,
 }: ChatScreenProps) {
   const listRef = useRef<FlatList<MessageRow>>(null);
+  const [subTab, setSubTab] = useState<'CHAT' | 'INFO'>('CHAT');
+  const [noteDraft, setNoteDraft] = useState('');
   const channelMeta = getChannelMeta(conversation.channelType);
   const canSend = draft.trim().length > 0;
 
@@ -120,8 +129,98 @@ export function ChatScreen({
             <Text style={styles.takeoverText}>Give AI</Text>
           </TouchableOpacity>
         )}
+        <TouchableOpacity
+          onPress={onResolve}
+          style={[styles.iconActionBtn, { backgroundColor: theme.surfaceMuted }]}
+          activeOpacity={0.8}
+        >
+          <Ionicons name="checkmark-done-outline" size={16} color={theme.success} />
+        </TouchableOpacity>
       </View>
 
+      {/* Sub-tabs: Chat vs Profile & Notes */}
+      <View style={[styles.subTabBar, { backgroundColor: theme.surface, borderBottomColor: theme.border }]}>
+        <TouchableOpacity
+          onPress={() => setSubTab('CHAT')}
+          style={[styles.subTabBtn, subTab === 'CHAT' && { borderBottomColor: theme.primary, borderBottomWidth: 2 }]}
+        >
+          <Text style={[styles.subTabText, { color: subTab === 'CHAT' ? theme.primary : theme.textMuted }]}>
+            Messages ({messages.length})
+          </Text>
+        </TouchableOpacity>
+        <TouchableOpacity
+          onPress={() => setSubTab('INFO')}
+          style={[styles.subTabBtn, subTab === 'INFO' && { borderBottomColor: theme.primary, borderBottomWidth: 2 }]}
+        >
+          <Text style={[styles.subTabText, { color: subTab === 'INFO' ? theme.primary : theme.textMuted }]}>
+            Profile & Notes ({notes.length})
+          </Text>
+        </TouchableOpacity>
+      </View>
+
+      {(conversation.requiresHumanAttention || conversation.handoverReason) && (
+        <View style={[styles.attentionBanner, { backgroundColor: theme.warningSoft }]}>
+          <Ionicons name="warning-outline" size={15} color={theme.warning} />
+          <Text style={[styles.attentionText, { color: theme.warning }]} numberOfLines={2}>
+            {conversation.handoverReason || 'Human attention requested'}
+          </Text>
+        </View>
+      )}
+
+      {subTab === 'INFO' ? (
+        <ScrollView style={styles.flex} contentContainerStyle={styles.infoScroll}>
+          <View style={[styles.infoCard, { backgroundColor: theme.surface, borderColor: theme.border }]}>
+            <Text style={[styles.infoSectionTitle, { color: theme.text }]}>Customer Profile</Text>
+            <Text style={[styles.infoRow, { color: theme.textMuted }]}>Name: {conversation.customer.name}</Text>
+            {conversation.customer.phone && (
+              <Text style={[styles.infoRow, { color: theme.textMuted }]}>Phone: {conversation.customer.phone}</Text>
+            )}
+            {conversation.customer.email && (
+              <Text style={[styles.infoRow, { color: theme.textMuted }]}>Email: {conversation.customer.email}</Text>
+            )}
+            <Text style={[styles.infoRow, { color: theme.textMuted }]}>
+              Status: {conversation.status || 'OPEN'} • Ownership: {conversation.ownership}
+            </Text>
+          </View>
+
+          <View style={[styles.infoCard, { backgroundColor: theme.surface, borderColor: theme.border }]}>
+            <Text style={[styles.infoSectionTitle, { color: theme.text }]}>Internal Notes</Text>
+            <View style={styles.noteInputRow}>
+              <TextInput
+                value={noteDraft}
+                onChangeText={setNoteDraft}
+                placeholder="Add private internal note..."
+                placeholderTextColor={theme.textMuted}
+                style={[styles.noteInput, { backgroundColor: theme.surfaceMuted, color: theme.text }]}
+              />
+              <TouchableOpacity
+                onPress={async () => {
+                  const txt = noteDraft.trim();
+                  if (!txt) return;
+                  setNoteDraft('');
+                  await onAddNote(txt);
+                }}
+                style={[styles.noteSaveBtn, { backgroundColor: theme.primary }]}
+              >
+                <Text style={styles.noteSaveText}>Save</Text>
+              </TouchableOpacity>
+            </View>
+            {notes.length === 0 ? (
+              <Text style={[styles.infoRow, { color: theme.textMuted }]}>No internal notes yet.</Text>
+            ) : (
+              notes.map((n) => (
+                <View key={n.id} style={[styles.noteItem, { backgroundColor: theme.surfaceMuted }]}>
+                  <Text style={[styles.noteContent, { color: theme.text }]}>{n.content}</Text>
+                  <Text style={[styles.noteMeta, { color: theme.textMuted }]}>
+                    {n.author ? `${n.author.firstName} ${n.author.lastName} • ` : ''}
+                    {formatMessageTime(n.createdAt)}
+                  </Text>
+                </View>
+              ))
+            )}
+          </View>
+        </ScrollView>
+      ) : (
       <KeyboardAvoidingView
         style={styles.flex}
         behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
@@ -278,6 +377,7 @@ export function ChatScreen({
           </TouchableOpacity>
         </View>
       </KeyboardAvoidingView>
+      )}
     </SafeAreaView>
   );
 }
@@ -434,5 +534,88 @@ const styles = StyleSheet.create({
     borderRadius: 19,
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  iconActionBtn: {
+    width: 30,
+    height: 30,
+    borderRadius: 8,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginLeft: 6,
+  },
+  subTabBar: {
+    flexDirection: 'row',
+    borderBottomWidth: StyleSheet.hairlineWidth,
+  },
+  subTabBtn: {
+    flex: 1,
+    alignItems: 'center',
+    paddingVertical: 10,
+  },
+  subTabText: {
+    fontSize: 13,
+    fontWeight: '600',
+  },
+  attentionBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+  },
+  attentionText: {
+    flex: 1,
+    fontSize: 12,
+    fontWeight: '600',
+  },
+  infoScroll: {
+    padding: 14,
+    gap: 12,
+  },
+  infoCard: {
+    borderRadius: 14,
+    borderWidth: StyleSheet.hairlineWidth,
+    padding: 14,
+    gap: 8,
+  },
+  infoSectionTitle: {
+    fontSize: 14,
+    fontWeight: '700',
+  },
+  infoRow: {
+    fontSize: 13,
+  },
+  noteInputRow: {
+    flexDirection: 'row',
+    gap: 8,
+    alignItems: 'center',
+  },
+  noteInput: {
+    flex: 1,
+    borderRadius: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    fontSize: 13,
+  },
+  noteSaveBtn: {
+    borderRadius: 10,
+    paddingHorizontal: 14,
+    paddingVertical: 9,
+  },
+  noteSaveText: {
+    color: '#FFFFFF',
+    fontSize: 13,
+    fontWeight: '700',
+  },
+  noteItem: {
+    borderRadius: 10,
+    padding: 10,
+    gap: 4,
+  },
+  noteContent: {
+    fontSize: 13,
+  },
+  noteMeta: {
+    fontSize: 11,
   },
 });

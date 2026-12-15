@@ -8,9 +8,12 @@ import {
   SafeAreaView,
   StatusBar,
   StyleSheet,
+  Text,
+  TouchableOpacity,
   View,
   useColorScheme,
 } from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
 import { useCameraPermissions } from 'expo-camera';
 import * as LocalAuthentication from 'expo-local-authentication';
 import * as Notifications from 'expo-notifications';
@@ -27,11 +30,17 @@ import {
   setApiBaseUrl,
 } from './src/services/api';
 import { getTheme } from './src/theme';
-import { ConversationRow, MessageRow } from './src/types';
+import { ConversationRow, InternalNoteRow, MessageRow } from './src/types';
 import { LoginScreen } from './src/screens/LoginScreen';
 import { QrScannerScreen } from './src/screens/QrScannerScreen';
 import { InboxScreen } from './src/screens/InboxScreen';
 import { ChatScreen } from './src/screens/ChatScreen';
+import { DashboardScreen } from './src/screens/DashboardScreen';
+import { CustomersScreen } from './src/screens/CustomersScreen';
+import { AiScreen } from './src/screens/AiScreen';
+import { MoreScreen } from './src/screens/MoreScreen';
+
+type MainTab = 'INBOX' | 'DASHBOARD' | 'CRM' | 'AI' | 'MORE';
 
 export default function App() {
   const scheme = useColorScheme();
@@ -54,6 +63,8 @@ export default function App() {
   const [refreshing, setRefreshing] = useState(false);
   const [selectedConvo, setSelectedConvo] = useState<ConversationRow | null>(null);
   const [messages, setMessages] = useState<MessageRow[]>([]);
+  const [notes, setNotes] = useState<InternalNoteRow[]>([]);
+  const [activeTab, setActiveTab] = useState<MainTab>('INBOX');
   const [draft, setDraft] = useState('');
   const [copilotText, setCopilotText] = useState<string | null>(null);
   const [socket, setSocket] = useState<Socket | null>(null);
@@ -105,8 +116,11 @@ export default function App() {
     const savedDraft = await AsyncStorage.getItem(`draft_${conv.id}`);
     setDraft(savedDraft || '');
     try {
-      const data = await mobileFetch<{ messages: MessageRow[] }>(`/inbox/conversations/${conv.id}`);
+      const data = await mobileFetch<{ messages: MessageRow[]; internalNotes?: InternalNoteRow[] }>(
+        `/inbox/conversations/${conv.id}`,
+      );
       setMessages(data.messages);
+      setNotes(data.internalNotes || []);
       await mobileFetch(`/inbox/conversations/${conv.id}/read`, { method: 'POST' });
     } catch {
       // Offline fallback keeps currently loaded messages
@@ -296,9 +310,28 @@ export default function App() {
       method: 'POST',
       body: JSON.stringify({ continueChat: true }),
     });
-    const updated = { ...selectedConvo, ownership: 'AI' };
+    const updated = { ...selectedConvo, ownership: 'AI', requiresHumanAttention: false };
     await loadConversation(updated);
     await loadInbox();
+  };
+
+  const resolveConversation = async () => {
+    if (!selectedConvo) return;
+    await mobileFetch(`/inbox/conversations/${selectedConvo.id}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ status: 'RESOLVED' }),
+    });
+    setSelectedConvo({ ...selectedConvo, status: 'RESOLVED' });
+    await loadInbox();
+  };
+
+  const addInternalNote = async (content: string) => {
+    if (!selectedConvo) return;
+    await mobileFetch(`/inbox/conversations/${selectedConvo.id}/notes`, {
+      method: 'POST',
+      body: JSON.stringify({ content }),
+    });
+    await loadConversation(selectedConvo);
   };
 
   const handleLogout = async () => {
@@ -353,6 +386,7 @@ export default function App() {
           theme={theme}
           conversation={selectedConvo}
           messages={messages}
+          notes={notes}
           draft={draft}
           copilotText={copilotText}
           onChangeDraft={(txt) => {
@@ -363,10 +397,13 @@ export default function App() {
           onBack={() => {
             setSelectedConvo(null);
             setMessages([]);
+            setNotes([]);
             loadInbox();
           }}
           onTakeOver={takeOverFromAi}
           onReturnToAi={returnToAi}
+          onResolve={resolveConversation}
+          onAddNote={addInternalNote}
           onUseCopilot={(text) => {
             setDraft(text);
             setCopilotText(null);
@@ -374,15 +411,72 @@ export default function App() {
           onDismissCopilot={() => setCopilotText(null)}
         />
       ) : (
-        <InboxScreen
-          theme={theme}
-          conversations={conversations}
-          refreshing={refreshing}
-          isConnected={isConnected}
-          onRefresh={handleRefresh}
-          onSelectConversation={loadConversation}
-          onLogout={handleLogout}
-        />
+        <View style={{ flex: 1 }}>
+          <View style={{ flex: 1 }}>
+            {activeTab === 'INBOX' && (
+              <InboxScreen
+                theme={theme}
+                conversations={conversations}
+                refreshing={refreshing}
+                isConnected={isConnected}
+                onRefresh={handleRefresh}
+                onSelectConversation={loadConversation}
+                onLogout={handleLogout}
+              />
+            )}
+            {activeTab === 'DASHBOARD' && <DashboardScreen theme={theme} />}
+            {activeTab === 'CRM' && <CustomersScreen theme={theme} />}
+            {activeTab === 'AI' && <AiScreen theme={theme} />}
+            {activeTab === 'MORE' && <MoreScreen theme={theme} onLogout={handleLogout} />}
+          </View>
+
+          <SafeAreaView style={{ backgroundColor: theme.surface }}>
+            <View style={[styles.bottomBar, { backgroundColor: theme.surface, borderTopColor: theme.border }]}>
+              {(
+                [
+                  { key: 'INBOX', label: 'Inbox', icon: 'chatbubbles-outline', activeIcon: 'chatbubbles' },
+                  { key: 'DASHBOARD', label: 'Reports', icon: 'stats-chart-outline', activeIcon: 'stats-chart' },
+                  { key: 'CRM', label: 'CRM', icon: 'people-outline', activeIcon: 'people' },
+                  { key: 'AI', label: 'AI', icon: 'sparkles-outline', activeIcon: 'sparkles' },
+                  { key: 'MORE', label: 'More', icon: 'grid-outline', activeIcon: 'grid' },
+                ] as const
+              ).map((t) => {
+                const isActive = activeTab === t.key;
+                const unreadTotal =
+                  t.key === 'INBOX' ? conversations.reduce((acc, c) => acc + (c.unreadCount || 0), 0) : 0;
+                return (
+                  <TouchableOpacity
+                    key={t.key}
+                    onPress={() => setActiveTab(t.key)}
+                    style={styles.bottomTab}
+                    activeOpacity={0.75}
+                  >
+                    <View>
+                      <Ionicons
+                        name={isActive ? t.activeIcon : t.icon}
+                        size={21}
+                        color={isActive ? theme.primary : theme.textMuted}
+                      />
+                      {unreadTotal > 0 && (
+                        <View style={[styles.badge, { backgroundColor: theme.danger }]}>
+                          <Text style={styles.badgeText}>{unreadTotal > 9 ? '9+' : unreadTotal}</Text>
+                        </View>
+                      )}
+                    </View>
+                    <Text
+                      style={[
+                        styles.bottomTabLabel,
+                        { color: isActive ? theme.primary : theme.textMuted },
+                      ]}
+                    >
+                      {t.label}
+                    </Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </View>
+          </SafeAreaView>
+        </View>
       )}
     </View>
   );
@@ -398,5 +492,37 @@ const styles = StyleSheet.create({
     width: 84,
     height: 84,
     borderRadius: 24,
+  },
+  bottomBar: {
+    flexDirection: 'row',
+    borderTopWidth: StyleSheet.hairlineWidth,
+    paddingTop: 6,
+    paddingBottom: Platform.OS === 'ios' ? 4 : 8,
+  },
+  bottomTab: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 2,
+  },
+  bottomTabLabel: {
+    fontSize: 10,
+    fontWeight: '600',
+  },
+  badge: {
+    position: 'absolute',
+    top: -4,
+    right: -10,
+    minWidth: 16,
+    height: 16,
+    borderRadius: 8,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 3,
+  },
+  badgeText: {
+    color: '#FFFFFF',
+    fontSize: 9,
+    fontWeight: '700',
   },
 });
