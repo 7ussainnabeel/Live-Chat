@@ -273,6 +273,17 @@ export default function App() {
     await loadConversation(updated);
   };
 
+  const returnToAi = async () => {
+    if (!selectedConvo) return;
+    await mobileFetch(`/inbox/conversations/${selectedConvo.id}/return-to-ai`, {
+      method: 'POST',
+      body: JSON.stringify({ continueChat: true }),
+    });
+    const updated = { ...selectedConvo, ownership: 'AI' };
+    await loadConversation(updated);
+    await loadInbox();
+  };
+
   const handleLogout = async () => {
     socket?.disconnect();
     await clearTokens();
@@ -334,6 +345,7 @@ export default function App() {
           onSend={sendMessage}
           onBack={() => setSelectedConvo(null)}
           onTakeOver={takeOverFromAi}
+          onReturnToAi={returnToAi}
           onUseCopilot={(text) => {
             setDraft(text);
             setCopilotText(null);

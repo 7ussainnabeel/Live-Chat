@@ -171,6 +171,16 @@ export const InboxView: React.FC = () => {
     qc.invalidateQueries({ queryKey: ['conversations'] });
   };
 
+  const handleReturnToAi = async () => {
+    if (!selectedId) return;
+    await apiFetch(`/inbox/conversations/${selectedId}/return-to-ai`, {
+      method: 'POST',
+      body: JSON.stringify({ continueChat: true }),
+    });
+    qc.invalidateQueries({ queryKey: ['conversation', selectedId] });
+    qc.invalidateQueries({ queryKey: ['conversations'] });
+  };
+
   const handleResolve = async () => {
     if (!selectedId) return;
     await apiFetch(`/inbox/conversations/${selectedId}`, {
@@ -308,12 +318,19 @@ export const InboxView: React.FC = () => {
                 </div>
               </div>
               <div className="flex items-center gap-2">
-                {activeConvo.ownership !== ConversationOwnership.HUMAN && (
+                {activeConvo.ownership !== ConversationOwnership.HUMAN ? (
                   <button
                     onClick={handleTakeOver}
                     className="px-3 py-1.5 rounded-lg bg-amber-500 text-white text-xs font-medium hover:opacity-90"
                   >
                     Take Over from AI
+                  </button>
+                ) : (
+                  <button
+                    onClick={handleReturnToAi}
+                    className="px-3 py-1.5 rounded-lg bg-violet-600 text-white text-xs font-medium hover:opacity-90 inline-flex items-center gap-1"
+                  >
+                    <Bot className="w-3.5 h-3.5" /> Give AI Control
                   </button>
                 )}
                 <button

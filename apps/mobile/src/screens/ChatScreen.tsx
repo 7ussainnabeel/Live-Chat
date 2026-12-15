@@ -26,6 +26,7 @@ interface ChatScreenProps {
   onSend: () => void;
   onBack: () => void;
   onTakeOver: () => void;
+  onReturnToAi: () => void;
   onUseCopilot: (text: string) => void;
   onDismissCopilot: () => void;
 }
@@ -46,6 +47,7 @@ export function ChatScreen({
   onSend,
   onBack,
   onTakeOver,
+  onReturnToAi,
   onUseCopilot,
   onDismissCopilot,
 }: ChatScreenProps) {
@@ -90,7 +92,7 @@ export function ChatScreen({
           </Text>
         </View>
 
-        {conversation.ownership !== 'HUMAN' && (
+        {conversation.ownership !== 'HUMAN' ? (
           <TouchableOpacity
             onPress={onTakeOver}
             style={[styles.takeoverBtn, { backgroundColor: theme.warning }]}
@@ -98,6 +100,15 @@ export function ChatScreen({
           >
             <Ionicons name="hand-left-outline" size={13} color="#FFFFFF" />
             <Text style={styles.takeoverText}>Take Over</Text>
+          </TouchableOpacity>
+        ) : (
+          <TouchableOpacity
+            onPress={onReturnToAi}
+            style={[styles.takeoverBtn, { backgroundColor: theme.ai }]}
+            activeOpacity={0.85}
+          >
+            <Ionicons name="sparkles-outline" size={13} color="#FFFFFF" />
+            <Text style={styles.takeoverText}>Give AI</Text>
           </TouchableOpacity>
         )}
       </View>

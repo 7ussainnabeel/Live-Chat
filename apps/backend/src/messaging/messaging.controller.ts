@@ -53,6 +53,20 @@ export class MessagingController {
     return this.messagingService.updateConversation(user.organizationId, id, user.userId, body);
   }
 
+  @Post('conversations/:id/return-to-ai')
+  returnToAi(
+    @CurrentUser() user: AuthUser,
+    @Param('id') id: string,
+    @Body() body?: { continueChat?: boolean },
+  ) {
+    return this.messagingService.handBackToAi(
+      user.organizationId,
+      id,
+      user.userId,
+      body?.continueChat !== false,
+    );
+  }
+
   @Post('conversations/:id/messages')
   sendMessage(
     @CurrentUser() user: AuthUser,

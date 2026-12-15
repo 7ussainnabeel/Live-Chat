@@ -438,6 +438,59 @@ export class MessagingService {
     return latest;
   }
 
+  async handBackToAi(
+    organizationId: string,
+    conversationId: string,
+    actorId: string,
+    continueChat = true,
+  ) {
+    const conv = await this.prisma.conversation.findFirst({
+      where: { id: conversationId, organizationId, deletedAt: null },
+      include: { channelConnection: true },
+    });
+    if (!conv) throw new NotFoundException('Conversation not found');
+
+    // Ensure aiOperatingMode allows AI replies if it was previously HUMAN_ONLY
+    if (conv.aiOperatingMode === AIOperatingMode.HUMAN_ONLY) {
+      await this.prisma.conversation.update({
+        where: { id: conv.id },
+        data: {
+          aiOperatingMode:
+            conv.channelConnection?.aiOperatingMode &&
+            conv.channelConnection.aiOperatingMode !== AIOperatingMode.HUMAN_ONLY
+              ? conv.channelConnection.aiOperatingMode
+              : AIOperatingMode.HYBRID,
+        },
+      });
+    }
+
+    await this.prisma.conversation.update({
+      where: { id: conv.id },
+      data: { requiresHumanAttention: false },
+    });
+
+    const latest = await this.transferOwnership({
+      organizationId,
+      conversationId,
+      toOwnership: ConversationOwnership.AI,
+      actorType: 'HUMAN',
+      actorId,
+      reason: 'Handed back to AI agent',
+    });
+
+    if (continueChat) {
+      const lastMessage = await this.prisma.message.findFirst({
+        where: { conversationId: conv.id },
+        orderBy: { createdAt: 'desc' },
+      });
+      if (lastMessage && lastMessage.senderType === SenderType.CUSTOMER) {
+        await this.maybeTriggerAi(conv.id, lastMessage.id);
+      }
+    }
+
+    return latest;
+  }
+
   async listConversations(
     organizationId: string,
     userId: string,
