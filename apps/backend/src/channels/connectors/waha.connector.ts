@@ -58,18 +58,57 @@ export class WahaConnector implements ChannelConnector {
   async getSessionQr(
     connection: ChannelConnection,
     credentials: Record<string, string>,
-  ): Promise<{ qrBase64?: string; status: string }> {
+  ): Promise<{ qrBase64?: string; status: string; message?: string }> {
     const config = (connection.config || {}) as Record<string, string>;
     const serverUrl = (credentials.serverUrl || config.serverUrl || 'http://waha:3000').replace(/\/$/, '');
     const session = config.sessionName || 'default';
-    const res = await this.fetchWaha(serverUrl, `/api/${encodeURIComponent(session)}/auth/qr?format=image`, {
-      headers: this.headers(credentials.apiKey),
-    });
-    if (!res.ok) {
-      return { status: 'UNAVAILABLE' };
+
+    try {
+      const statusRes = await this.fetchWaha(serverUrl, `/api/sessions/${encodeURIComponent(session)}`, {
+        headers: this.headers(credentials.apiKey),
+      });
+      if (statusRes.ok) {
+        const sessionData = (await statusRes.json()) as { status?: string };
+        const wahaStatus = String(sessionData.status || '');
+        if (wahaStatus === 'WORKING') {
+          return {
+            status: 'CONNECTED',
+            message: 'WhatsApp is already connected and working. No QR scan needed.',
+          };
+        }
+        if (wahaStatus === 'STOPPED' || wahaStatus === 'FAILED') {
+          await this.fetchWaha(serverUrl, `/api/sessions/${encodeURIComponent(session)}/start`, {
+            method: 'POST',
+            headers: this.headers(credentials.apiKey),
+          });
+          await new Promise((r) => setTimeout(r, 1500));
+        }
+      } else if (statusRes.status === 404) {
+        await this.fetchWaha(serverUrl, `/api/sessions/start`, {
+          method: 'POST',
+          headers: this.headers(credentials.apiKey),
+          body: JSON.stringify({ name: session }),
+        });
+        await new Promise((r) => setTimeout(r, 1500));
+      }
+
+      const res = await this.fetchWaha(serverUrl, `/api/${encodeURIComponent(session)}/auth/qr?format=image`, {
+        headers: this.headers(credentials.apiKey),
+      });
+      if (!res.ok) {
+        return {
+          status: 'UNAVAILABLE',
+          message: `QR code is not available right now (WAHA HTTP ${res.status}). If already linked, no QR is needed.`,
+        };
+      }
+      const buf = Buffer.from(await res.arrayBuffer());
+      return { qrBase64: `data:image/png;base64,${buf.toString('base64')}`, status: 'QR_REQUIRED' };
+    } catch (err) {
+      return {
+        status: 'ERROR',
+        message: `Failed to fetch WAHA QR: ${(err as Error).message}`,
+      };
     }
-    const buf = Buffer.from(await res.arrayBuffer());
-    return { qrBase64: `data:image/png;base64,${buf.toString('base64')}`, status: 'QR_REQUIRED' };
   }
 
   async startOrRestartSession(

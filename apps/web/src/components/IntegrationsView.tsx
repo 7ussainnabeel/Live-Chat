@@ -20,6 +20,7 @@ export const IntegrationsView: React.FC = () => {
   const [apiKey, setApiKey] = useState('');
   const [sessionName, setSessionName] = useState('default');
   const [wahaQr, setWahaQr] = useState<string | null>(null);
+  const [wahaQrMessage, setWahaQrMessage] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
 
   const createConn = async (e: React.FormEvent) => {
@@ -50,8 +51,18 @@ export const IntegrationsView: React.FC = () => {
   };
 
   const fetchWahaQr = async (id: string) => {
-    const res = await apiFetch<{ qrBase64?: string }>(`/channels/waha/${id}/qr`);
-    setWahaQr(res.qrBase64 || null);
+    setWahaQrMessage(null);
+    try {
+      const res = await apiFetch<{ qrBase64?: string; status: string; message?: string }>(`/channels/waha/${id}/qr`);
+      setWahaQr(res.qrBase64 || null);
+      if (!res.qrBase64) {
+        setWahaQrMessage(res.message || `WAHA status: ${res.status}`);
+      }
+      qc.invalidateQueries({ queryKey: ['channel-connections'] });
+    } catch (err) {
+      setWahaQr(null);
+      setWahaQrMessage((err as Error).message || 'Failed to load WAHA QR code');
+    }
   };
 
   const deleteConn = async (id: string, connName: string) => {
@@ -109,10 +120,25 @@ export const IntegrationsView: React.FC = () => {
         </button>
       </form>
 
-      {wahaQr && (
-        <div className="p-4 rounded-xl border border-border bg-card inline-block space-y-2">
-          <div className="text-xs font-semibold">Scan WhatsApp QR Code (WAHA)</div>
-          <img src={wahaQr} alt="WAHA QR" className="w-48 h-48 rounded-lg" />
+      {(wahaQr || wahaQrMessage) && (
+        <div className="p-4 rounded-xl border border-border bg-card inline-block space-y-2 max-w-md">
+          <div className="flex items-center justify-between gap-4">
+            <div className="text-xs font-semibold">WhatsApp QR Code (WAHA)</div>
+            <button
+              onClick={() => {
+                setWahaQr(null);
+                setWahaQrMessage(null);
+              }}
+              className="text-xs text-muted-foreground hover:text-foreground"
+            >
+              Close
+            </button>
+          </div>
+          {wahaQr ? (
+            <img src={wahaQr} alt="WAHA QR" className="w-48 h-48 rounded-lg bg-white p-1" />
+          ) : (
+            <div className="text-xs text-muted-foreground">{wahaQrMessage}</div>
+          )}
         </div>
       )}
 

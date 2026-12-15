@@ -1,4 +1,5 @@
 import React, { useEffect } from 'react';
+import { useQuery } from '@tanstack/react-query';
 import {
   LayoutDashboard,
   Inbox,
@@ -8,13 +9,14 @@ import {
   UserCog,
   BarChart3,
   Plug,
+  Palette,
   Settings,
   Sun,
   Moon,
   LogOut,
   WifiOff,
 } from 'lucide-react';
-import { useAppStore } from './store/appStore';
+import { apiFetch, useAppStore } from './store/appStore';
 import { AuthPage } from './components/AuthPage';
 import { InboxView } from './components/InboxView';
 import { DashboardView } from './components/DashboardView';
@@ -23,6 +25,7 @@ import { KnowledgeBaseView } from './components/KnowledgeBaseView';
 import { CustomersView } from './components/CustomersView';
 import { TeamsView } from './components/TeamsView';
 import { IntegrationsView } from './components/IntegrationsView';
+import { BrandingView } from './components/BrandingView';
 import { SettingsView } from './components/SettingsView';
 
 const NAV_ITEMS = [
@@ -34,6 +37,7 @@ const NAV_ITEMS = [
   { id: 'teams', label: 'Teams', icon: UserCog },
   { id: 'reports', label: 'Reports', icon: BarChart3 },
   { id: 'integrations', label: 'Integrations', icon: Plug },
+  { id: 'branding', label: 'Branding', icon: Palette },
   { id: 'settings', label: 'Settings', icon: Settings },
 ] as const;
 
@@ -49,6 +53,29 @@ export function App() {
     connectSocket,
     setOnline,
   } = useAppStore();
+
+  const { data: orgSettings } = useQuery({
+    queryKey: ['org-settings'],
+    enabled: Boolean(user),
+    queryFn: () =>
+      apiFetch<{ companyName?: string; logoUrl?: string | null; primaryColor?: string }>('/org/settings'),
+  });
+
+  useEffect(() => {
+    const brandName = orgSettings?.companyName?.trim();
+    if (brandName) {
+      document.title = `${brandName} — Live Chat`;
+    }
+    if (orgSettings?.logoUrl) {
+      let link = document.querySelector<HTMLLinkElement>("link[rel='icon']");
+      if (!link) {
+        link = document.createElement('link');
+        link.rel = 'icon';
+        document.head.appendChild(link);
+      }
+      link.href = orgSettings.logoUrl;
+    }
+  }, [orgSettings]);
 
   useEffect(() => {
     document.documentElement.classList.toggle('dark', darkMode);
@@ -73,10 +100,18 @@ export function App() {
       <aside className="w-60 border-r border-border bg-card flex flex-col justify-between shrink-0">
         <div>
           <div className="h-14 px-4 border-b border-border flex items-center gap-2 font-bold text-base">
-            <span className="h-7 w-7 rounded-lg bg-primary text-primary-foreground flex items-center justify-center text-xs">
-              OC
-            </span>
-            OmniChat AI
+            {orgSettings?.logoUrl ? (
+              <img
+                src={orgSettings.logoUrl}
+                alt={orgSettings.companyName || 'Logo'}
+                className="h-7 w-7 rounded-lg object-cover shrink-0"
+              />
+            ) : (
+              <span className="h-7 w-7 rounded-lg bg-primary text-primary-foreground flex items-center justify-center text-xs shrink-0">
+                {(orgSettings?.companyName || 'OC').slice(0, 2).toUpperCase()}
+              </span>
+            )}
+            <span className="truncate">{orgSettings?.companyName || 'OmniChat AI'}</span>
           </div>
           <nav className="p-2 space-y-1">
             {NAV_ITEMS.map((item) => {
@@ -132,6 +167,7 @@ export function App() {
         {activeNav === 'customers' && <CustomersView />}
         {activeNav === 'teams' && <TeamsView />}
         {activeNav === 'integrations' && <IntegrationsView />}
+        {activeNav === 'branding' && <BrandingView />}
         {activeNav === 'settings' && <SettingsView />}
       </main>
     </div>
