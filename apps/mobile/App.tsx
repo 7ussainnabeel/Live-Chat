@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
+  BackHandler,
   Image,
   Platform,
   SafeAreaView,
@@ -60,6 +61,22 @@ export default function App() {
 
   const selectedConvoRef = useRef<ConversationRow | null>(null);
   selectedConvoRef.current = selectedConvo;
+
+  useEffect(() => {
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      if (showScanner) {
+        setShowScanner(false);
+        return true;
+      }
+      if (selectedConvoRef.current) {
+        setSelectedConvo(null);
+        setMessages([]);
+        return true;
+      }
+      return false;
+    });
+    return () => sub.remove();
+  }, [showScanner]);
 
   const loadInbox = useCallback(async () => {
     try {
@@ -343,7 +360,11 @@ export default function App() {
             AsyncStorage.setItem(`draft_${selectedConvo.id}`, txt);
           }}
           onSend={sendMessage}
-          onBack={() => setSelectedConvo(null)}
+          onBack={() => {
+            setSelectedConvo(null);
+            setMessages([]);
+            loadInbox();
+          }}
           onTakeOver={takeOverFromAi}
           onReturnToAi={returnToAi}
           onUseCopilot={(text) => {

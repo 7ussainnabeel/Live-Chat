@@ -4,6 +4,7 @@ import {
   KeyboardAvoidingView,
   Platform,
   SafeAreaView,
+  StatusBar,
   StyleSheet,
   Text,
   TextInput,
@@ -56,7 +57,15 @@ export function ChatScreen({
   const canSend = draft.trim().length > 0;
 
   return (
-    <SafeAreaView style={[styles.flex, { backgroundColor: theme.bg }]}>
+    <SafeAreaView
+      style={[
+        styles.flex,
+        {
+          backgroundColor: theme.bg,
+          paddingTop: Platform.OS === 'android' ? StatusBar.currentHeight ?? 0 : 0,
+        },
+      ]}
+    >
       {/* Native Chat Header */}
       <View
         style={[

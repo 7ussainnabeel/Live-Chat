@@ -2,9 +2,11 @@ import React, { useMemo, useState } from 'react';
 import {
   FlatList,
   Image,
+  Platform,
   RefreshControl,
   SafeAreaView,
   ScrollView,
+  StatusBar,
   StyleSheet,
   Text,
   TextInput,
@@ -83,7 +85,15 @@ export function InboxScreen({
   ];
 
   return (
-    <SafeAreaView style={[styles.flex, { backgroundColor: theme.bg }]}>
+    <SafeAreaView
+      style={[
+        styles.flex,
+        {
+          backgroundColor: theme.bg,
+          paddingTop: Platform.OS === 'android' ? StatusBar.currentHeight ?? 0 : 0,
+        },
+      ]}
+    >
       {/* Top App Bar */}
       <View style={[styles.topBar, { backgroundColor: theme.surface, borderBottomColor: theme.border }]}>
         <View style={styles.topLeft}>
