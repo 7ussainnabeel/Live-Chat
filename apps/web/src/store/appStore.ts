@@ -27,6 +27,7 @@ interface AppStore {
     | 'teams'
     | 'reports'
     | 'integrations'
+    | 'branding'
     | 'settings';
   setAuth: (data: { accessToken: string; refreshToken: string; user: AuthUserState }) => void;
   logout: () => void;
