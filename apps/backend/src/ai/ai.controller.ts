@@ -375,4 +375,63 @@ export class AiController {
       body.reason || 'Manual escalation requested',
     );
   }
+
+  // ---- Property Listings (Live Property Search) ----
+  @Get('properties')
+  listProperties(@CurrentUser() user: AuthUser) {
+    return this.prisma.propertyListing.findMany({
+      where: { organizationId: user.organizationId },
+      orderBy: { createdAt: 'desc' },
+    });
+  }
+
+  @Roles(UserRole.SUPER_ADMIN, UserRole.ADMIN)
+  @Post('properties')
+  createProperty(
+    @CurrentUser() user: AuthUser,
+    @Body()
+    body: {
+      title: string;
+      propertyType: string;
+      purpose: string;
+      location: string;
+      price: number;
+      currency?: string;
+      bedrooms?: number;
+      bathrooms?: number;
+      areaSqm?: number;
+      url?: string;
+      description?: string;
+      features?: string[];
+    },
+  ) {
+    return this.prisma.propertyListing.create({
+      data: {
+        organizationId: user.organizationId,
+        title: body.title,
+        propertyType: body.propertyType.toUpperCase(),
+        purpose: body.purpose.toUpperCase(),
+        location: body.location,
+        price: Number(body.price),
+        currency: body.currency || 'BHD',
+        bedrooms: body.bedrooms !== undefined ? Number(body.bedrooms) : null,
+        bathrooms: body.bathrooms !== undefined ? Number(body.bathrooms) : null,
+        areaSqm: body.areaSqm !== undefined ? Number(body.areaSqm) : null,
+        url: body.url || null,
+        description: body.description || null,
+        features: body.features || [],
+      },
+    });
+  }
+
+  @Roles(UserRole.SUPER_ADMIN, UserRole.ADMIN)
+  @Delete('properties/:id')
+  async deleteProperty(@CurrentUser() user: AuthUser, @Param('id') id: string) {
+    const prop = await this.prisma.propertyListing.findFirst({
+      where: { id, organizationId: user.organizationId },
+    });
+    if (!prop) throw new NotFoundException('Property listing not found');
+    await this.prisma.propertyListing.delete({ where: { id } });
+    return { deleted: true, id };
+  }
 }

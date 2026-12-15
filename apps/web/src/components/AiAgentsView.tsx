@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { Bot, Plus, Cpu, Trash2 } from 'lucide-react';
+import { Bot, Plus, Cpu, Trash2, Building2 } from 'lucide-react';
 import { apiFetch } from '../store/appStore';
 import { AIProviderType, AIOperatingMode } from '@livechat/shared';
 
@@ -13,6 +13,13 @@ export const AiAgentsView: React.FC = () => {
   const { data: agents = [] } = useQuery({
     queryKey: ['ai-agents'],
     queryFn: () => apiFetch<Array<{ id: string; name: string; description?: string; operatingMode: string; provider: { name: string }; model: { displayName: string } }>>('/ai/agents'),
+  });
+  const { data: properties = [] } = useQuery({
+    queryKey: ['ai-properties'],
+    queryFn: () =>
+      apiFetch<Array<{ id: string; title: string; propertyType: string; purpose: string; location: string; price: number; currency: string; bedrooms?: number | null; status: string }>>(
+        '/ai/properties',
+      ),
   });
 
   const [pName, setPName] = useState('');
@@ -27,6 +34,14 @@ export const AiAgentsView: React.FC = () => {
   const [aModelId, setAModelId] = useState('');
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [testResults, setTestResults] = useState<Record<string, { ok: boolean; text: string }>>({});
+
+  const [propTitle, setPropTitle] = useState('');
+  const [propType, setPropType] = useState('APARTMENT');
+  const [propPurpose, setPropPurpose] = useState('SALE');
+  const [propLocation, setPropLocation] = useState('');
+  const [propPrice, setPropPrice] = useState('');
+  const [propBedrooms, setPropBedrooms] = useState('');
+  const [propUrl, setPropUrl] = useState('');
 
   const addProvider = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -115,6 +130,33 @@ export const AiAgentsView: React.FC = () => {
     } catch (err) {
       setTestResults((prev) => ({ ...prev, [id]: { ok: false, text: (err as Error).message } }));
     }
+  };
+
+  const addProperty = async (e: React.FormEvent) => {
+    e.preventDefault();
+    await apiFetch('/ai/properties', {
+      method: 'POST',
+      body: JSON.stringify({
+        title: propTitle,
+        propertyType: propType,
+        purpose: propPurpose,
+        location: propLocation,
+        price: Number(propPrice),
+        bedrooms: propBedrooms ? Number(propBedrooms) : undefined,
+        url: propUrl || undefined,
+      }),
+    });
+    setPropTitle('');
+    setPropLocation('');
+    setPropPrice('');
+    setPropBedrooms('');
+    setPropUrl('');
+    qc.invalidateQueries({ queryKey: ['ai-properties'] });
+  };
+
+  const deleteProperty = async (id: string) => {
+    await apiFetch(`/ai/properties/${id}`, { method: 'DELETE' });
+    qc.invalidateQueries({ queryKey: ['ai-properties'] });
   };
 
   return (
@@ -296,6 +338,90 @@ export const AiAgentsView: React.FC = () => {
           </div>
         </div>
       )}
+
+      {/* Live Property Listings Database for AI Search */}
+      <div className="space-y-4 pt-2">
+        <h2 className="font-semibold text-sm text-muted-foreground flex items-center gap-2">
+          <Building2 className="w-4 h-4 text-primary" /> Live Property Listings (AI Property Search & Location Tools)
+        </h2>
+        <form onSubmit={addProperty} className="p-4 rounded-xl border border-border bg-card grid grid-cols-1 md:grid-cols-4 gap-3">
+          <input
+            required
+            value={propTitle}
+            onChange={(e) => setPropTitle(e.target.value)}
+            placeholder="Title (e.g. Seef 2BR Sea View)"
+            className="px-3 py-2 rounded-lg border border-border bg-background text-sm"
+          />
+          <select value={propType} onChange={(e) => setPropType(e.target.value)} className="px-3 py-2 rounded-lg border border-border bg-background text-sm">
+            <option value="APARTMENT">Apartment</option>
+            <option value="VILLA">Villa</option>
+            <option value="LAND">Land</option>
+            <option value="OFFICE">Office</option>
+            <option value="COMMERCIAL">Commercial</option>
+          </select>
+          <select value={propPurpose} onChange={(e) => setPropPurpose(e.target.value)} className="px-3 py-2 rounded-lg border border-border bg-background text-sm">
+            <option value="SALE">For Sale</option>
+            <option value="RENT">For Rent</option>
+          </select>
+          <input
+            required
+            value={propLocation}
+            onChange={(e) => setPropLocation(e.target.value)}
+            placeholder="Area / Location (e.g. Manama, Seef)"
+            className="px-3 py-2 rounded-lg border border-border bg-background text-sm"
+          />
+          <input
+            required
+            type="number"
+            value={propPrice}
+            onChange={(e) => setPropPrice(e.target.value)}
+            placeholder="Price (BHD)"
+            className="px-3 py-2 rounded-lg border border-border bg-background text-sm"
+          />
+          <input
+            type="number"
+            value={propBedrooms}
+            onChange={(e) => setPropBedrooms(e.target.value)}
+            placeholder="Bedrooms (optional)"
+            className="px-3 py-2 rounded-lg border border-border bg-background text-sm"
+          />
+          <input
+            value={propUrl}
+            onChange={(e) => setPropUrl(e.target.value)}
+            placeholder="Listing URL (optional)"
+            className="px-3 py-2 rounded-lg border border-border bg-background text-sm"
+          />
+          <button type="submit" className="px-4 py-2 rounded-lg bg-primary text-primary-foreground text-sm font-medium inline-flex items-center justify-center gap-1">
+            <Plus className="w-4 h-4" /> Add Listing
+          </button>
+        </form>
+
+        {properties.length > 0 && (
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+            {properties.map((prop) => (
+              <div key={prop.id} className="p-4 rounded-xl border border-border bg-card space-y-1.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-semibold text-sm truncate">{prop.title}</span>
+                  <button
+                    onClick={() => deleteProperty(prop.id)}
+                    className="p-1 rounded-md text-red-500 hover:bg-red-500/10"
+                    title="Delete Listing"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+                <div className="text-xs text-muted-foreground">
+                  {prop.propertyType} • {prop.purpose} • {prop.location}
+                </div>
+                <div className="text-xs font-medium">
+                  {prop.price.toLocaleString()} {prop.currency}
+                  {prop.bedrooms ? ` • ${prop.bedrooms} BR` : ''}
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
     </div>
   );
 };
