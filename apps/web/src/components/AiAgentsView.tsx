@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { Bot, Plus, Cpu, Trash2, Building2 } from 'lucide-react';
+import { Bot, Plus, Cpu, Trash2, Building2, Pencil, X, Check } from 'lucide-react';
 import { apiFetch } from '../store/appStore';
 import { AIProviderType, AIOperatingMode } from '@livechat/shared';
 
@@ -33,11 +33,11 @@ export const AiAgentsView: React.FC = () => {
   const qc = useQueryClient();
   const { data: providers = [] } = useQuery({
     queryKey: ['ai-providers'],
-    queryFn: () => apiFetch<Array<{ id: string; name: string; providerType: string; isDefault: boolean; isFallback: boolean; models: Array<{ id: string; modelName: string; displayName: string }> }>>('/ai/providers'),
+    queryFn: () => apiFetch<Array<{ id: string; name: string; providerType: string; baseUrl?: string | null; isDefault: boolean; isFallback: boolean; models: Array<{ id: string; modelName: string; displayName: string }> }>>('/ai/providers'),
   });
   const { data: agents = [] } = useQuery({
     queryKey: ['ai-agents'],
-    queryFn: () => apiFetch<Array<{ id: string; name: string; description?: string; operatingMode: string; provider: { name: string }; model: { displayName: string } }>>('/ai/agents'),
+    queryFn: () => apiFetch<Array<{ id: string; name: string; description?: string; systemInstructions: string; operatingMode: string; providerId: string; modelId: string; provider: { id: string; name: string }; model: { id: string; displayName: string } }>>('/ai/agents'),
   });
   const { data: properties = [] } = useQuery({
     queryKey: ['ai-properties'],
@@ -60,6 +60,19 @@ export const AiAgentsView: React.FC = () => {
   const [aModelId, setAModelId] = useState('');
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [testResults, setTestResults] = useState<Record<string, { ok: boolean; text: string }>>({});
+
+  const [editingProviderId, setEditingProviderId] = useState<string | null>(null);
+  const [epName, setEpName] = useState('');
+  const [epType, setEpType] = useState<string>(AIProviderType.OPENAI);
+  const [epModel, setEpModel] = useState('');
+  const [epKey, setEpKey] = useState('');
+  const [epUrl, setEpUrl] = useState('');
+
+  const [editingAgentId, setEditingAgentId] = useState<string | null>(null);
+  const [eaName, setEaName] = useState('');
+  const [eaProviderId, setEaProviderId] = useState('');
+  const [eaMode, setEaMode] = useState<string>(AIOperatingMode.FULLY_AUTOMATIC);
+  const [eaPrompt, setEaPrompt] = useState('');
 
   const [propTitle, setPropTitle] = useState('');
   const [propType, setPropType] = useState('APARTMENT');
@@ -183,6 +196,60 @@ export const AiAgentsView: React.FC = () => {
   const deleteProperty = async (id: string) => {
     await apiFetch(`/ai/properties/${id}`, { method: 'DELETE' });
     qc.invalidateQueries({ queryKey: ['ai-properties'] });
+  };
+
+  const startEditProvider = (p: (typeof providers)[number]) => {
+    setEditingProviderId(p.id);
+    setEpName(p.name);
+    setEpType(p.providerType);
+    setEpModel(p.models[0]?.modelName || PROVIDER_MODELS[p.providerType]?.[0] || '');
+    setEpKey('');
+    setEpUrl(p.baseUrl || '');
+  };
+
+  const saveEditProvider = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingProviderId) return;
+    await apiFetch(`/ai/providers/${editingProviderId}`, {
+      method: 'PATCH',
+      body: JSON.stringify({
+        name: epName,
+        providerType: epType,
+        modelName: epModel,
+        ...(epKey ? { apiKey: epKey } : {}),
+        baseUrl: epUrl || null,
+      }),
+    });
+    setEditingProviderId(null);
+    qc.invalidateQueries({ queryKey: ['ai-providers'] });
+    qc.invalidateQueries({ queryKey: ['ai-agents'] });
+  };
+
+  const startEditAgent = (a: (typeof agents)[number]) => {
+    setEditingAgentId(a.id);
+    setEaName(a.name);
+    setEaProviderId(a.providerId || a.provider.id);
+    setEaMode(a.operatingMode);
+    setEaPrompt(a.systemInstructions || '');
+  };
+
+  const saveEditAgent = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingAgentId) return;
+    const prov = providers.find((p) => p.id === eaProviderId) || providers[0];
+    const mod = prov?.models[0];
+    await apiFetch(`/ai/agents/${editingAgentId}`, {
+      method: 'PATCH',
+      body: JSON.stringify({
+        name: eaName,
+        operatingMode: eaMode,
+        systemInstructions: eaPrompt,
+        ...(prov ? { providerId: prov.id } : {}),
+        ...(mod ? { modelId: mod.id } : {}),
+      }),
+    });
+    setEditingAgentId(null);
+    qc.invalidateQueries({ queryKey: ['ai-agents'] });
   };
 
   return (
@@ -321,40 +388,109 @@ export const AiAgentsView: React.FC = () => {
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
             {providers.map((p) => (
               <div key={p.id} className="p-4 rounded-xl border border-border bg-card space-y-2">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="font-semibold text-sm truncate">{p.name}</span>
-                  <div className="flex items-center gap-1.5">
-                    {p.isDefault && (
-                      <span className="text-[10px] px-2 py-0.5 rounded bg-primary/10 text-primary font-medium">
-                        Default
-                      </span>
-                    )}
-                    <button
-                      onClick={() => deleteProvider(p.id, p.name)}
-                      disabled={deletingId === p.id}
-                      className="p-1 rounded-md text-red-500 hover:bg-red-500/10 disabled:opacity-50"
-                      title="Delete AI Provider"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
-                </div>
-                <div className="text-xs text-muted-foreground">
-                  {p.providerType} • {p.models.map((m) => m.displayName).join(', ') || 'No models'}
-                </div>
-                <div className="flex items-center justify-between gap-2 pt-1">
-                  <button
-                    onClick={() => testProvider(p.id)}
-                    className="px-2.5 py-1 rounded-md border border-border text-xs hover:bg-muted"
-                  >
-                    Test Provider
-                  </button>
-                  {testResults[p.id] && (
-                    <span className={`text-[11px] truncate ${testResults[p.id].ok ? 'text-emerald-500' : 'text-red-400'}`}>
-                      {testResults[p.id].text}
-                    </span>
-                  )}
-                </div>
+                {editingProviderId === p.id ? (
+                  <form onSubmit={saveEditProvider} className="space-y-2">
+                    <input
+                      required
+                      value={epName}
+                      onChange={(e) => setEpName(e.target.value)}
+                      placeholder="Provider Label"
+                      className="w-full px-2.5 py-1.5 rounded-lg border border-border bg-background text-xs"
+                    />
+                    <div className="grid grid-cols-2 gap-1.5">
+                      <select
+                        value={epType}
+                        onChange={(e) => {
+                          setEpType(e.target.value);
+                          setEpModel(PROVIDER_MODELS[e.target.value]?.[0] || '');
+                        }}
+                        className="px-2 py-1.5 rounded-lg border border-border bg-background text-xs"
+                      >
+                        {Object.values(AIProviderType).map((t) => (
+                          <option key={t} value={t}>{t}</option>
+                        ))}
+                      </select>
+                      <input
+                        required
+                        value={epModel}
+                        onChange={(e) => setEpModel(e.target.value)}
+                        list={`models-${p.id}`}
+                        placeholder="Model"
+                        className="px-2 py-1.5 rounded-lg border border-border bg-background text-xs"
+                      />
+                      <datalist id={`models-${p.id}`}>
+                        {(PROVIDER_MODELS[epType] || []).map((m) => (
+                          <option key={m} value={m} />
+                        ))}
+                      </datalist>
+                    </div>
+                    <input
+                      type="password"
+                      value={epKey}
+                      onChange={(e) => setEpKey(e.target.value)}
+                      placeholder="New API Key (leave blank to keep)"
+                      className="w-full px-2.5 py-1.5 rounded-lg border border-border bg-background text-xs"
+                    />
+                    <input
+                      value={epUrl}
+                      onChange={(e) => setEpUrl(e.target.value)}
+                      placeholder="Optional Custom Base URL"
+                      className="w-full px-2.5 py-1.5 rounded-lg border border-border bg-background text-xs"
+                    />
+                    <div className="flex items-center gap-2 pt-1">
+                      <button type="submit" className="px-2.5 py-1 rounded-md bg-primary text-primary-foreground text-xs inline-flex items-center gap-1">
+                        <Check className="w-3 h-3" /> Save
+                      </button>
+                      <button type="button" onClick={() => setEditingProviderId(null)} className="px-2.5 py-1 rounded-md border border-border text-xs inline-flex items-center gap-1">
+                        <X className="w-3 h-3" /> Cancel
+                      </button>
+                    </div>
+                  </form>
+                ) : (
+                  <>
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-semibold text-sm truncate">{p.name}</span>
+                      <div className="flex items-center gap-1.5">
+                        {p.isDefault && (
+                          <span className="text-[10px] px-2 py-0.5 rounded bg-primary/10 text-primary font-medium">
+                            Default
+                          </span>
+                        )}
+                        <button
+                          onClick={() => startEditProvider(p)}
+                          className="p-1 rounded-md text-muted-foreground hover:bg-muted hover:text-foreground"
+                          title="Edit AI Provider"
+                        >
+                          <Pencil className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          onClick={() => deleteProvider(p.id, p.name)}
+                          disabled={deletingId === p.id}
+                          className="p-1 rounded-md text-red-500 hover:bg-red-500/10 disabled:opacity-50"
+                          title="Delete AI Provider"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                    <div className="text-xs text-muted-foreground">
+                      {p.providerType} • {p.models.map((m) => m.displayName).join(', ') || 'No models'}
+                    </div>
+                    <div className="flex items-center justify-between gap-2 pt-1">
+                      <button
+                        onClick={() => testProvider(p.id)}
+                        className="px-2.5 py-1 rounded-md border border-border text-xs hover:bg-muted"
+                      >
+                        Test Provider
+                      </button>
+                      {testResults[p.id] && (
+                        <span className={`text-[11px] truncate ${testResults[p.id].ok ? 'text-emerald-500' : 'text-red-400'}`}>
+                          {testResults[p.id].text}
+                        </span>
+                      )}
+                    </div>
+                  </>
+                )}
               </div>
             ))}
           </div>
@@ -367,25 +503,82 @@ export const AiAgentsView: React.FC = () => {
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
             {agents.map((a) => (
               <div key={a.id} className="p-4 rounded-xl border border-border bg-card space-y-2">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="font-semibold text-sm truncate">{a.name}</span>
-                  <div className="flex items-center gap-1.5">
-                    <span className="text-[10px] px-2 py-0.5 rounded bg-violet-100 dark:bg-violet-950 text-violet-700 dark:text-violet-300">
-                      {a.operatingMode}
-                    </span>
-                    <button
-                      onClick={() => deleteAgent(a.id, a.name)}
-                      disabled={deletingId === a.id}
-                      className="p-1 rounded-md text-red-500 hover:bg-red-500/10 disabled:opacity-50"
-                      title="Delete AI Agent"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
-                </div>
-                <div className="text-xs text-muted-foreground">
-                  {a.provider.name} • {a.model.displayName}
-                </div>
+                {editingAgentId === a.id ? (
+                  <form onSubmit={saveEditAgent} className="space-y-2">
+                    <input
+                      required
+                      value={eaName}
+                      onChange={(e) => setEaName(e.target.value)}
+                      placeholder="Agent Name"
+                      className="w-full px-2.5 py-1.5 rounded-lg border border-border bg-background text-xs"
+                    />
+                    <div className="grid grid-cols-2 gap-1.5">
+                      <select
+                        value={eaProviderId}
+                        onChange={(e) => setEaProviderId(e.target.value)}
+                        className="px-2 py-1.5 rounded-lg border border-border bg-background text-xs"
+                      >
+                        {providers.map((p) => (
+                          <option key={p.id} value={p.id}>{p.name}</option>
+                        ))}
+                      </select>
+                      <select
+                        value={eaMode}
+                        onChange={(e) => setEaMode(e.target.value)}
+                        className="px-2 py-1.5 rounded-lg border border-border bg-background text-xs"
+                      >
+                        {Object.values(AIOperatingMode).map((m) => (
+                          <option key={m} value={m}>{m}</option>
+                        ))}
+                      </select>
+                    </div>
+                    <textarea
+                      required
+                      rows={3}
+                      value={eaPrompt}
+                      onChange={(e) => setEaPrompt(e.target.value)}
+                      placeholder="System instructions..."
+                      className="w-full px-2.5 py-1.5 rounded-lg border border-border bg-background text-xs"
+                    />
+                    <div className="flex items-center gap-2 pt-1">
+                      <button type="submit" className="px-2.5 py-1 rounded-md bg-violet-600 text-white text-xs inline-flex items-center gap-1">
+                        <Check className="w-3 h-3" /> Save
+                      </button>
+                      <button type="button" onClick={() => setEditingAgentId(null)} className="px-2.5 py-1 rounded-md border border-border text-xs inline-flex items-center gap-1">
+                        <X className="w-3 h-3" /> Cancel
+                      </button>
+                    </div>
+                  </form>
+                ) : (
+                  <>
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-semibold text-sm truncate">{a.name}</span>
+                      <div className="flex items-center gap-1.5">
+                        <span className="text-[10px] px-2 py-0.5 rounded bg-violet-100 dark:bg-violet-950 text-violet-700 dark:text-violet-300">
+                          {a.operatingMode}
+                        </span>
+                        <button
+                          onClick={() => startEditAgent(a)}
+                          className="p-1 rounded-md text-muted-foreground hover:bg-muted hover:text-foreground"
+                          title="Edit AI Agent"
+                        >
+                          <Pencil className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          onClick={() => deleteAgent(a.id, a.name)}
+                          disabled={deletingId === a.id}
+                          className="p-1 rounded-md text-red-500 hover:bg-red-500/10 disabled:opacity-50"
+                          title="Delete AI Agent"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                    <div className="text-xs text-muted-foreground">
+                      {a.provider.name} • {a.model.displayName}
+                    </div>
+                  </>
+                )}
               </div>
             ))}
           </div>

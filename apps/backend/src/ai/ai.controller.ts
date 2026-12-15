@@ -105,6 +105,62 @@ export class AiController {
   }
 
   @Roles(UserRole.SUPER_ADMIN, UserRole.ADMIN)
+  @Patch('providers/:id')
+  async updateProvider(
+    @CurrentUser() user: AuthUser,
+    @Param('id') id: string,
+    @Body()
+    body: {
+      name?: string;
+      providerType?: string;
+      apiKey?: string;
+      baseUrl?: string | null;
+      isDefault?: boolean;
+      modelName?: string;
+    },
+  ) {
+    const provider = await this.prisma.aIProvider.findFirst({
+      where: { id, organizationId: user.organizationId },
+      include: { models: true },
+    });
+    if (!provider) throw new NotFoundException('AI Provider not found');
+
+    const updated = await this.prisma.aIProvider.update({
+      where: { id },
+      data: {
+        ...(body.name !== undefined ? { name: body.name } : {}),
+        ...(body.providerType !== undefined ? { providerType: body.providerType } : {}),
+        ...(body.apiKey ? { encryptedApiKey: this.cryptoService.encrypt(body.apiKey) } : {}),
+        ...(body.baseUrl !== undefined ? { baseUrl: body.baseUrl || null } : {}),
+        ...(body.isDefault !== undefined ? { isDefault: body.isDefault } : {}),
+      },
+    });
+
+    if (body.modelName) {
+      const existingModel = provider.models[0];
+      if (existingModel) {
+        await this.prisma.aIModel.update({
+          where: { id: existingModel.id },
+          data: { modelName: body.modelName, displayName: body.modelName },
+        });
+      } else {
+        await this.prisma.aIModel.create({
+          data: {
+            organizationId: user.organizationId,
+            providerId: id,
+            modelName: body.modelName,
+            displayName: body.modelName,
+            isDefault: true,
+          },
+        });
+      }
+    }
+
+    const { encryptedApiKey: _k, ...safe } = updated;
+    return safe;
+  }
+
+  @Roles(UserRole.SUPER_ADMIN, UserRole.ADMIN)
   @Post('providers/:id/test')
   async testProvider(@CurrentUser() user: AuthUser, @Param('id') id: string) {
     const provider = await this.prisma.aIProvider.findFirst({
