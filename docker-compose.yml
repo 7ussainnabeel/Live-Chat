@@ -43,6 +43,7 @@ services:
       ENCRYPTION_KEY: ${ENCRYPTION_KEY}
       PUBLIC_API_URL: ${PUBLIC_API_URL:-http://localhost}
       CORS_ORIGINS: ${CORS_ORIGINS:-*}
+      WAHA_API_KEY: ${WAHA_API_KEY:-}
       PORT: 3001
     volumes:
       - uploads:/app/uploads

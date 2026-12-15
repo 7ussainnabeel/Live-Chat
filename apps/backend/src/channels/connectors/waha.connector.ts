@@ -7,8 +7,21 @@ import { MessageType } from '@livechat/shared';
 export class WahaConnector implements ChannelConnector {
   private headers(apiKey?: string): Record<string, string> {
     const h: Record<string, string> = { 'Content-Type': 'application/json' };
-    if (apiKey) h['X-Api-Key'] = apiKey;
+    const key = apiKey || process.env.WAHA_API_KEY;
+    if (key) h['X-Api-Key'] = key;
     return h;
+  }
+
+  private async fetchWaha(serverUrl: string, path: string, init?: RequestInit): Promise<Response> {
+    const base = serverUrl.replace(/\/$/, '');
+    try {
+      return await fetch(`${base}${path}`, init);
+    } catch (err) {
+      if (/^https?:\/\/(localhost|127\.0\.0\.1):3000$/i.test(base)) {
+        return fetch(`http://waha:3000${path}`, init);
+      }
+      throw err;
+    }
   }
 
   async testConnection(
@@ -16,13 +29,13 @@ export class WahaConnector implements ChannelConnector {
     credentials: Record<string, string>,
   ): Promise<{ ok: boolean; status: string; details?: Record<string, unknown> }> {
     const config = (connection.config || {}) as Record<string, string>;
-    const serverUrl = (credentials.serverUrl || config.serverUrl || '').replace(/\/$/, '');
+    const serverUrl = (credentials.serverUrl || config.serverUrl || 'http://waha:3000').replace(/\/$/, '');
     const session = config.sessionName || 'default';
     if (!serverUrl) {
       return { ok: false, status: 'ERROR', details: { error: 'WAHA serverUrl not configured' } };
     }
     try {
-      const res = await fetch(`${serverUrl}/api/sessions/${encodeURIComponent(session)}`, {
+      const res = await this.fetchWaha(serverUrl, `/api/sessions/${encodeURIComponent(session)}`, {
         headers: this.headers(credentials.apiKey),
       });
       if (!res.ok) {
@@ -47,9 +60,9 @@ export class WahaConnector implements ChannelConnector {
     credentials: Record<string, string>,
   ): Promise<{ qrBase64?: string; status: string }> {
     const config = (connection.config || {}) as Record<string, string>;
-    const serverUrl = (credentials.serverUrl || config.serverUrl || '').replace(/\/$/, '');
+    const serverUrl = (credentials.serverUrl || config.serverUrl || 'http://waha:3000').replace(/\/$/, '');
     const session = config.sessionName || 'default';
-    const res = await fetch(`${serverUrl}/api/${encodeURIComponent(session)}/auth/qr?format=image`, {
+    const res = await this.fetchWaha(serverUrl, `/api/${encodeURIComponent(session)}/auth/qr?format=image`, {
       headers: this.headers(credentials.apiKey),
     });
     if (!res.ok) {
@@ -65,7 +78,7 @@ export class WahaConnector implements ChannelConnector {
     webhookUrl: string,
   ) {
     const config = (connection.config || {}) as Record<string, string>;
-    const serverUrl = (credentials.serverUrl || config.serverUrl || '').replace(/\/$/, '');
+    const serverUrl = (credentials.serverUrl || config.serverUrl || 'http://waha:3000').replace(/\/$/, '');
     const session = config.sessionName || 'default';
     if (!serverUrl) {
       return { ok: false, status: 400 };
@@ -81,21 +94,21 @@ export class WahaConnector implements ChannelConnector {
     };
 
     // Update existing session webhook config if it already exists, then ensure started
-    const putRes = await fetch(`${serverUrl}/api/sessions/${encodeURIComponent(session)}`, {
+    const putRes = await this.fetchWaha(serverUrl, `/api/sessions/${encodeURIComponent(session)}`, {
       method: 'PUT',
       headers: this.headers(credentials.apiKey),
       body: JSON.stringify({ config: sessionConfig }),
     });
 
     if (putRes.ok) {
-      const startRes = await fetch(`${serverUrl}/api/sessions/${encodeURIComponent(session)}/start`, {
+      const startRes = await this.fetchWaha(serverUrl, `/api/sessions/${encodeURIComponent(session)}/start`, {
         method: 'POST',
         headers: this.headers(credentials.apiKey),
       });
       return { ok: startRes.ok || startRes.status === 422, status: startRes.status };
     }
 
-    const res = await fetch(`${serverUrl}/api/sessions/start`, {
+    const res = await this.fetchWaha(serverUrl, `/api/sessions/start`, {
       method: 'POST',
       headers: this.headers(credentials.apiKey),
       body: JSON.stringify({
@@ -113,7 +126,7 @@ export class WahaConnector implements ChannelConnector {
     message: Message & { attachments?: MessageAttachment[] };
   }): Promise<OutboundSendResult> {
     const config = (params.connection.config || {}) as Record<string, string>;
-    const serverUrl = (params.credentials.serverUrl || config.serverUrl || '').replace(/\/$/, '');
+    const serverUrl = (params.credentials.serverUrl || config.serverUrl || 'http://waha:3000').replace(/\/$/, '');
     const session = config.sessionName || 'default';
     const chatId = params.recipientExternalId.includes('@')
       ? params.recipientExternalId
@@ -121,7 +134,7 @@ export class WahaConnector implements ChannelConnector {
 
     try {
       const attachment = params.message.attachments?.[0];
-      let endpoint = `${serverUrl}/api/sendText`;
+      let path = `/api/sendText`;
       let payload: Record<string, unknown> = {
         session,
         chatId,
@@ -129,7 +142,7 @@ export class WahaConnector implements ChannelConnector {
       };
 
       if (attachment && params.message.messageType === MessageType.IMAGE) {
-        endpoint = `${serverUrl}/api/sendImage`;
+        path = `/api/sendImage`;
         payload = {
           session,
           chatId,
@@ -137,7 +150,7 @@ export class WahaConnector implements ChannelConnector {
           caption: params.message.content,
         };
       } else if (attachment) {
-        endpoint = `${serverUrl}/api/sendFile`;
+        path = `/api/sendFile`;
         payload = {
           session,
           chatId,
@@ -146,7 +159,7 @@ export class WahaConnector implements ChannelConnector {
         };
       }
 
-      const res = await fetch(endpoint, {
+      const res = await this.fetchWaha(serverUrl, path, {
         method: 'POST',
         headers: this.headers(params.credentials.apiKey),
         body: JSON.stringify(payload),

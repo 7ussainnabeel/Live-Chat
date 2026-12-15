@@ -9,14 +9,14 @@ export const IntegrationsView: React.FC = () => {
   const { data: connections = [] } = useQuery({
     queryKey: ['channel-connections'],
     queryFn: () =>
-      apiFetch<Array<{ id: string; channelType: ChannelType; name: string; status: string; config: Record<string, string>; websiteWidgets?: Array<{ siteKey: string; name: string }> }>>(
+      apiFetch<Array<{ id: string; channelType: ChannelType; name: string; status: string; lastError?: string | null; config: Record<string, string>; websiteWidgets?: Array<{ siteKey: string; name: string }> }>>(
         '/channels/connections',
       ),
   });
 
   const [channelType, setChannelType] = useState<ChannelType>(ChannelType.WAHA);
   const [name, setName] = useState('');
-  const [serverUrl, setServerUrl] = useState('http://localhost:3000');
+  const [serverUrl, setServerUrl] = useState('http://waha:3000');
   const [apiKey, setApiKey] = useState('');
   const [sessionName, setSessionName] = useState('default');
   const [wahaQr, setWahaQr] = useState<string | null>(null);
@@ -128,6 +128,12 @@ export const IntegrationsView: React.FC = () => {
                 {c.status}
               </span>
             </div>
+
+            {c.status === 'ERROR' && c.lastError && (
+              <div className="p-2 rounded-lg bg-red-500/10 border border-red-500/20 text-xs text-red-400 break-all">
+                {c.lastError}
+              </div>
+            )}
 
             {c.websiteWidgets && c.websiteWidgets.length > 0 && (
               <div className="p-2.5 rounded-lg bg-muted text-xs space-y-1">
