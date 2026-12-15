@@ -66,10 +66,10 @@ jobs:
         working-directory: apps/mobile
         run: |
           npx expo prebuild --platform android --non-interactive
-          echo "android.kotlinVersion=1.9.25" >> android/gradle.properties
+          echo "android.kotlinVersion=1.9.24" >> android/gradle.properties
           cd android
           for attempt in 1 2 3; do
-            ./gradlew assembleRelease -Pandroid.kotlinVersion=1.9.25 && break
+            ./gradlew assembleRelease -Pandroid.kotlinVersion=1.9.24 && break
             if [ "$attempt" -eq 3 ]; then exit 1; fi
             echo "Gradle build failed (attempt $attempt), retrying in 15s..."
             sleep 15
