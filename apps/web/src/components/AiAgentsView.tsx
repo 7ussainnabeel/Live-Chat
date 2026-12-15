@@ -26,6 +26,7 @@ export const AiAgentsView: React.FC = () => {
   const [aProviderId, setAProviderId] = useState('');
   const [aModelId, setAModelId] = useState('');
   const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [testResults, setTestResults] = useState<Record<string, { ok: boolean; text: string }>>({});
 
   const addProvider = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -96,6 +97,23 @@ export const AiAgentsView: React.FC = () => {
       qc.invalidateQueries({ queryKey: ['ai-agents'] });
     } finally {
       setDeletingId(null);
+    }
+  };
+
+  const testProvider = async (id: string) => {
+    setTestResults((prev) => ({ ...prev, [id]: { ok: true, text: 'Testing...' } }));
+    try {
+      const res = await apiFetch<{ ok: boolean; latencyMs?: number; error?: string }>(`/ai/providers/${id}/test`, {
+        method: 'POST',
+      });
+      setTestResults((prev) => ({
+        ...prev,
+        [id]: res.ok
+          ? { ok: true, text: `Connected (${res.latencyMs}ms)` }
+          : { ok: false, text: res.error || 'Failed' },
+      }));
+    } catch (err) {
+      setTestResults((prev) => ({ ...prev, [id]: { ok: false, text: (err as Error).message } }));
     }
   };
 
@@ -228,6 +246,19 @@ export const AiAgentsView: React.FC = () => {
                 </div>
                 <div className="text-xs text-muted-foreground">
                   {p.providerType} • {p.models.map((m) => m.displayName).join(', ') || 'No models'}
+                </div>
+                <div className="flex items-center justify-between gap-2 pt-1">
+                  <button
+                    onClick={() => testProvider(p.id)}
+                    className="px-2.5 py-1 rounded-md border border-border text-xs hover:bg-muted"
+                  >
+                    Test Provider
+                  </button>
+                  {testResults[p.id] && (
+                    <span className={`text-[11px] truncate ${testResults[p.id].ok ? 'text-emerald-500' : 'text-red-400'}`}>
+                      {testResults[p.id].text}
+                    </span>
+                  )}
                 </div>
               </div>
             ))}

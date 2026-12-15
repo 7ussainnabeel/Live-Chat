@@ -29,6 +29,7 @@ interface ConversationItem {
   priority: string;
   unreadCount: number;
   requiresHumanAttention: boolean;
+  handoverReason?: string;
   lastMessagePreview?: string;
   lastMessageAt?: string;
   aiSummary?: string;
@@ -312,6 +313,7 @@ export const InboxView: React.FC = () => {
                     {activeConvo.requiresHumanAttention && (
                       <span className="inline-flex items-center gap-1 text-amber-600 font-medium">
                         <AlertTriangle className="w-3 h-3" /> Attention Requested
+                        {activeConvo.handoverReason ? `: ${activeConvo.handoverReason}` : ''}
                       </span>
                     )}
                   </div>

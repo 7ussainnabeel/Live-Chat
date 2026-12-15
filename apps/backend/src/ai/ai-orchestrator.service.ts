@@ -183,21 +183,25 @@ export class AiOrchestratorService implements OnModuleInit {
       messages: chatMessages,
     });
 
-    if (!result) {
+    if (!result.completion) {
       await this.escalateToHuman(
         conv.organizationId,
         conv.id,
-        'All configured AI providers failed to respond',
+        result.lastError
+          ? `AI provider failed: ${result.lastError.slice(0, 180)}`
+          : 'All configured AI providers failed to respond',
       );
       return;
     }
+
+    const completion = result.completion;
 
     // 7. Handle AI Copilot vs Automatic Reply
     if (mode === AIOperatingMode.AI_COPILOT) {
       this.realtime.emitToOrg(conv.organizationId, SOCKET_EVENTS.AI_COPILOT_SUGGESTION, {
         conversationId: conv.id,
         aiAgentId: aiAgent.id,
-        suggestedText: result.text,
+        suggestedText: completion.text,
         sources: ragChunks.map((c) => ({ documentId: c.documentId, title: c.documentTitle })),
       });
       return;
@@ -215,14 +219,14 @@ export class AiOrchestratorService implements OnModuleInit {
       conversationId: conv.id,
       senderId: aiAgent.id,
       senderType: SenderType.AI_AGENT,
-      content: result.text.slice(0, aiAgent.maxResponseLength),
+      content: completion.text.slice(0, aiAgent.maxResponseLength),
       messageType: MessageType.TEXT,
       isAiGenerated: true,
       aiModelInfo: {
-        provider: result.providerName,
-        model: result.modelName,
+        provider: completion.providerName,
+        model: completion.modelName,
         agentId: aiAgent.id,
-        tokens: result.totalTokens,
+        tokens: completion.totalTokens,
         sources: ragChunks.map((c) => c.documentTitle),
       },
     });
@@ -281,6 +285,7 @@ export class AiOrchestratorService implements OnModuleInit {
       });
     }
 
+    let lastError: string | null = null;
     for (const candidate of candidates) {
       const apiKey = this.cryptoService.decrypt(candidate.provider.encryptedApiKey);
       const attempts = Math.max(1, candidate.provider.maxRetries + 1);
@@ -319,13 +324,17 @@ export class AiOrchestratorService implements OnModuleInit {
           });
 
           return {
-            ...completion,
-            providerName: candidate.provider.name,
-            modelName: candidate.modelName,
+            completion: {
+              ...completion,
+              providerName: candidate.provider.name,
+              modelName: candidate.modelName,
+            },
+            lastError: null,
           };
         } catch (err) {
+          lastError = (err as Error).message;
           this.logger.warn(
-            `AI provider ${candidate.provider.name} attempt ${attempt}/${attempts} failed: ${(err as Error).message}`,
+            `AI provider ${candidate.provider.name} attempt ${attempt}/${attempts} failed: ${lastError}`,
           );
           await this.prisma.aIUsage.create({
             data: {
@@ -340,14 +349,14 @@ export class AiOrchestratorService implements OnModuleInit {
               estimatedCostUsd: 0,
               latencyMs: 0,
               success: false,
-              errorMessage: (err as Error).message,
+              errorMessage: lastError,
             },
           });
         }
       }
     }
 
-    return null;
+    return { completion: null, lastError };
   }
 
   async escalateToHuman(organizationId: string, conversationId: string, reason: string) {

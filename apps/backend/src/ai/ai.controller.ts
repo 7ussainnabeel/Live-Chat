@@ -18,6 +18,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { CryptoService } from '../common/crypto.service';
 import { KnowledgeService } from './knowledge.service';
 import { AiOrchestratorService } from './ai-orchestrator.service';
+import { AiProviderAdapter } from './ai-provider.adapter';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { RolesGuard } from '../auth/guards/roles.guard';
 import { Roles } from '../auth/decorators/roles.decorator';
@@ -32,6 +33,7 @@ export class AiController {
     private readonly cryptoService: CryptoService,
     private readonly knowledge: KnowledgeService,
     private readonly orchestrator: AiOrchestratorService,
+    private readonly adapter: AiProviderAdapter,
   ) {}
 
   // ---- Providers ----
@@ -100,6 +102,37 @@ export class AiController {
     });
 
     return { deleted: true, id };
+  }
+
+  @Roles(UserRole.SUPER_ADMIN, UserRole.ADMIN)
+  @Post('providers/:id/test')
+  async testProvider(@CurrentUser() user: AuthUser, @Param('id') id: string) {
+    const provider = await this.prisma.aIProvider.findFirst({
+      where: { id, organizationId: user.organizationId },
+      include: { models: true },
+    });
+    if (!provider) throw new NotFoundException('AI Provider not found');
+    const model = provider.models[0];
+    if (!model) {
+      return { ok: false, error: 'No model configured for this provider' };
+    }
+
+    const apiKey = this.cryptoService.decrypt(provider.encryptedApiKey);
+    try {
+      const res = await this.adapter.generateCompletion({
+        providerType: provider.providerType,
+        apiKey,
+        baseUrl: provider.baseUrl,
+        modelName: model.modelName,
+        messages: [{ role: 'user', content: 'Reply with OK' }],
+        temperature: 0,
+        maxTokens: 16,
+        timeoutMs: provider.timeoutMs || 15000,
+      });
+      return { ok: true, latencyMs: res.latencyMs, reply: res.text };
+    } catch (err) {
+      return { ok: false, error: (err as Error).message };
+    }
   }
 
   // ---- Models ----
