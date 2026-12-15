@@ -156,6 +156,14 @@ export class MessagingService {
       },
     });
 
+    const conversationInclude = {
+      customer: true,
+      assignedAgent: { select: { id: true, firstName: true, lastName: true, avatarUrl: true } },
+      assignedAiAgent: { select: { id: true, name: true, avatarUrl: true } },
+      department: { select: { id: true, name: true } },
+      tags: { include: { tag: true } },
+    };
+
     let isNewConversation = false;
     if (!conversation) {
       isNewConversation = true;
@@ -181,6 +189,7 @@ export class MessagingService {
           lastMessageAt: new Date(),
           lastMessagePreview: input.content.slice(0, 140),
         },
+        include: conversationInclude,
       });
     } else {
       conversation = await this.prisma.conversation.update({
@@ -191,6 +200,7 @@ export class MessagingService {
           lastMessageAt: new Date(),
           lastMessagePreview: input.content.slice(0, 140),
         },
+        include: conversationInclude,
       });
     }
 

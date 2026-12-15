@@ -67,20 +67,40 @@ export class WahaConnector implements ChannelConnector {
     const config = (connection.config || {}) as Record<string, string>;
     const serverUrl = (credentials.serverUrl || config.serverUrl || '').replace(/\/$/, '');
     const session = config.sessionName || 'default';
+    if (!serverUrl) {
+      return { ok: false, status: 400 };
+    }
+
+    const sessionConfig = {
+      webhooks: [
+        {
+          url: webhookUrl,
+          events: ['message', 'message.any', 'message.ack', 'session.status'],
+        },
+      ],
+    };
+
+    // Update existing session webhook config if it already exists, then ensure started
+    const putRes = await fetch(`${serverUrl}/api/sessions/${encodeURIComponent(session)}`, {
+      method: 'PUT',
+      headers: this.headers(credentials.apiKey),
+      body: JSON.stringify({ config: sessionConfig }),
+    });
+
+    if (putRes.ok) {
+      const startRes = await fetch(`${serverUrl}/api/sessions/${encodeURIComponent(session)}/start`, {
+        method: 'POST',
+        headers: this.headers(credentials.apiKey),
+      });
+      return { ok: startRes.ok || startRes.status === 422, status: startRes.status };
+    }
 
     const res = await fetch(`${serverUrl}/api/sessions/start`, {
       method: 'POST',
       headers: this.headers(credentials.apiKey),
       body: JSON.stringify({
         name: session,
-        config: {
-          webhooks: [
-            {
-              url: webhookUrl,
-              events: ['message', 'message.ack', 'session.status'],
-            },
-          ],
-        },
+        config: sessionConfig,
       }),
     });
     return { ok: res.ok, status: res.status };

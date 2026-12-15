@@ -86,6 +86,14 @@ export class ChannelsService implements OnModuleInit {
     });
 
     const { encryptedCredentials: _enc, ...safe } = connection;
+
+    if (body.channelType === ChannelType.WAHA) {
+      const fallbackApiUrl = process.env.INTERNAL_API_URL || process.env.PUBLIC_API_URL || 'http://backend:3001';
+      this.startWahaSession(organizationId, connection.id, fallbackApiUrl).catch((err) => {
+        this.logger.warn(`Auto-configuring WAHA webhook failed (will retry on session start): ${(err as Error).message}`);
+      });
+    }
+
     return safe;
   }
 
@@ -146,7 +154,13 @@ export class ChannelsService implements OnModuleInit {
     });
     if (!conn) throw new NotFoundException('WAHA connection not found');
     const creds = this.cryptoService.decryptJson<Record<string, string>>(conn.encryptedCredentials);
-    const webhookUrl = `${publicApiUrl.replace(/\/$/, '')}/api/webhooks/waha/${conn.id}`;
+    const config = (conn.config || {}) as Record<string, string>;
+    const serverUrl = creds.serverUrl || config.serverUrl || '';
+    const isDockerWaha = /^https?:\/\/waha(?::\d+)?/i.test(serverUrl);
+    const isLocalhostPublic = /^https?:\/\/(localhost|127\.0\.0\.1)(?::\d+)?/i.test(publicApiUrl);
+    const baseUrl =
+      process.env.INTERNAL_API_URL || (isDockerWaha && isLocalhostPublic ? 'http://backend:3001' : publicApiUrl);
+    const webhookUrl = `${baseUrl.replace(/\/$/, '')}/api/webhooks/waha/${conn.id}`;
     return this.waha.startOrRestartSession(conn, creds, webhookUrl);
   }
 
