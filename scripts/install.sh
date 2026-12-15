@@ -150,7 +150,7 @@ fi
 # 4. Install workspace Node.js dependencies & build shared/backend/web/widget
 # ----------------------------------------------------------------------------
 echo "[4/5] Installing Node.js workspace dependencies..."
-ELECTRON_SKIP_BINARY_DOWNLOAD=1 npm install --workspaces --if-present
+ELECTRON_SKIP_BINARY_DOWNLOAD=1 npm install --workspace=@livechat/shared --workspace=@livechat/backend --no-audit --no-fund --loglevel=error
 npm run build:shared
 DATABASE_URL="postgresql://livechat:placeholder@localhost:5432/livechat?schema=public" \
   npx prisma generate --schema=apps/backend/prisma/schema.prisma
