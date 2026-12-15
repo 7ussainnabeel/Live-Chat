@@ -211,7 +211,6 @@ export class AiToolsService {
           include: { customer: true },
         });
         if (conv) {
-          const customerCustom = ((conv.customer.customFields || {}) as Record<string, unknown>) || {};
           const existingTags = conv.customer.tags || [];
           const nextTags = Array.from(new Set([...existingTags, 'qualified-lead']));
 
@@ -221,20 +220,37 @@ export class AiToolsService {
               ...(params.input.name ? { name: String(params.input.name) } : {}),
               ...(params.input.email ? { email: String(params.input.email) } : {}),
               ...(params.input.phone ? { phone: String(params.input.phone) } : {}),
-              notes: String(params.input.notes || conv.customer.notes || ''),
               tags: nextTags,
-              customFields: {
-                ...customerCustom,
-                leadQualification: {
-                  purpose: params.input.purpose || null,
-                  propertyType: params.input.propertyType || null,
-                  location: params.input.location || null,
-                  budget: params.input.budget || null,
-                  bedrooms: params.input.bedrooms || null,
-                  timeline: params.input.timeline || null,
-                  qualifiedAt: new Date().toISOString(),
-                },
-              } as object,
+            },
+          });
+
+          const leadPayload = JSON.stringify({
+            purpose: params.input.purpose || null,
+            propertyType: params.input.propertyType || null,
+            location: params.input.location || null,
+            budget: params.input.budget || null,
+            bedrooms: params.input.bedrooms || null,
+            timeline: params.input.timeline || null,
+            notes: params.input.notes || null,
+            qualifiedAt: new Date().toISOString(),
+          });
+
+          await this.prisma.customerCustomField.upsert({
+            where: {
+              customerId_fieldKey: {
+                customerId: conv.customerId,
+                fieldKey: 'leadQualification',
+              },
+            },
+            create: {
+              customerId: conv.customerId,
+              fieldKey: 'leadQualification',
+              fieldValue: leadPayload,
+              fieldType: 'JSON',
+            },
+            update: {
+              fieldValue: leadPayload,
+              fieldType: 'JSON',
             },
           });
 
@@ -243,8 +259,9 @@ export class AiToolsService {
             await this.prisma.internalNote.create({
               data: {
                 conversationId: params.conversationId,
+                customerId: conv.customerId,
                 authorId: admin.id,
-                content: `[AI Qualified Lead] ${String(params.input.notes || JSON.stringify(params.input))}`,
+                content: `[AI Qualified Lead] ${String(params.input.notes || leadPayload)}`,
               },
             });
           }

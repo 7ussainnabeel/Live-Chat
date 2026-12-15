@@ -8,6 +8,7 @@ describe('AiOrchestratorService', () => {
     {} as never,
     {} as never,
     {} as never,
+    {} as never,
   );
 
   it('detects prompt injection attempts', () => {
