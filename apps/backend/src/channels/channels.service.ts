@@ -139,6 +139,22 @@ export class ChannelsService implements OnModuleInit {
     return result;
   }
 
+  async deleteConnection(organizationId: string, connectionId: string) {
+    const conn = await this.prisma.channelConnection.findFirst({
+      where: { id: connectionId, organizationId },
+    });
+    if (!conn) throw new NotFoundException('Channel connection not found');
+
+    await this.prisma.channelConnection.delete({ where: { id: conn.id } });
+
+    this.realtime.emitToOrg(organizationId, SOCKET_EVENTS.CHANNEL_STATUS_UPDATED, {
+      connectionId: conn.id,
+      status: 'DELETED',
+    });
+
+    return { deleted: true, id: conn.id };
+  }
+
   async getWahaQr(organizationId: string, connectionId: string) {
     const conn = await this.prisma.channelConnection.findFirst({
       where: { id: connectionId, organizationId, channelType: ChannelType.WAHA },

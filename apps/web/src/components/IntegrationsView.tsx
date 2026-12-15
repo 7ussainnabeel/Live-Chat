@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { QrCode, RefreshCw, Plus, Globe } from 'lucide-react';
+import { QrCode, RefreshCw, Plus, Globe, Trash2 } from 'lucide-react';
 import { apiFetch } from '../store/appStore';
 import { CHANNEL_DISPLAY_NAMES, ChannelType } from '@livechat/shared';
 
@@ -20,6 +20,7 @@ export const IntegrationsView: React.FC = () => {
   const [apiKey, setApiKey] = useState('');
   const [sessionName, setSessionName] = useState('default');
   const [wahaQr, setWahaQr] = useState<string | null>(null);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
 
   const createConn = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -51,6 +52,21 @@ export const IntegrationsView: React.FC = () => {
   const fetchWahaQr = async (id: string) => {
     const res = await apiFetch<{ qrBase64?: string }>(`/channels/waha/${id}/qr`);
     setWahaQr(res.qrBase64 || null);
+  };
+
+  const deleteConn = async (id: string, connName: string) => {
+    if (!window.confirm(`Delete channel "${connName}"? This will also remove its conversations and widgets.`)) {
+      return;
+    }
+    setDeletingId(id);
+    try {
+      await apiFetch(`/channels/connections/${id}`, { method: 'DELETE' });
+      setWahaQr(null);
+      qc.invalidateQueries({ queryKey: ['channel-connections'] });
+      qc.invalidateQueries({ queryKey: ['conversations'] });
+    } finally {
+      setDeletingId(null);
+    }
   };
 
   return (
@@ -122,7 +138,7 @@ export const IntegrationsView: React.FC = () => {
               </div>
             )}
 
-            <div className="flex gap-2">
+            <div className="flex flex-wrap gap-2">
               <button onClick={() => testConn(c.id)} className="px-3 py-1.5 rounded-lg border border-border text-xs inline-flex items-center gap-1 hover:bg-muted">
                 <RefreshCw className="w-3 h-3" /> Test Connection
               </button>
@@ -131,6 +147,13 @@ export const IntegrationsView: React.FC = () => {
                   <QrCode className="w-3 h-3" /> Show WAHA QR
                 </button>
               )}
+              <button
+                onClick={() => deleteConn(c.id, c.name)}
+                disabled={deletingId === c.id}
+                className="px-3 py-1.5 rounded-lg border border-red-200 text-red-600 text-xs inline-flex items-center gap-1 hover:bg-red-50 disabled:opacity-50 ml-auto"
+              >
+                <Trash2 className="w-3 h-3" /> {deletingId === c.id ? 'Deleting...' : 'Delete'}
+              </button>
             </div>
           </div>
         ))}

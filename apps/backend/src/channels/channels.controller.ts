@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Param, Post, UseGuards } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Param, Post, UseGuards } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { ChannelsService } from './channels.service';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
@@ -40,6 +40,12 @@ export class ChannelsController {
   @Post('connections/:id/test')
   testConnection(@CurrentUser() user: AuthUser, @Param('id') id: string) {
     return this.channelsService.testConnection(user.organizationId, id);
+  }
+
+  @Roles(UserRole.SUPER_ADMIN, UserRole.ADMIN)
+  @Delete('connections/:id')
+  deleteConnection(@CurrentUser() user: AuthUser, @Param('id') id: string) {
+    return this.channelsService.deleteConnection(user.organizationId, id);
   }
 
   @Get('waha/:id/qr')
