@@ -4,6 +4,31 @@ import { Bot, Plus, Cpu, Trash2, Building2 } from 'lucide-react';
 import { apiFetch } from '../store/appStore';
 import { AIProviderType, AIOperatingMode } from '@livechat/shared';
 
+const PROVIDER_MODELS: Record<string, string[]> = {
+  [AIProviderType.OPENAI]: ['gpt-4o-mini', 'gpt-4o', 'gpt-4.1-mini', 'gpt-4.1', 'o4-mini'],
+  [AIProviderType.GEMINI]: [
+    'gemini-2.5-flash',
+    'gemini-2.5-pro',
+    'gemini-2.0-flash',
+    'gemini-1.5-flash',
+    'gemini-1.5-pro',
+  ],
+  [AIProviderType.ANTHROPIC]: [
+    'claude-sonnet-4-20250514',
+    'claude-3-7-sonnet-latest',
+    'claude-3-5-haiku-latest',
+    'claude-3-5-sonnet-latest',
+  ],
+  [AIProviderType.OPENROUTER]: [
+    'openai/gpt-4o-mini',
+    'anthropic/claude-3.5-sonnet',
+    'google/gemini-2.5-flash',
+    'meta-llama/llama-3.3-70b-instruct',
+  ],
+  [AIProviderType.OLLAMA]: ['llama3.2', 'llama3.1', 'qwen2.5', 'mistral', 'gemma2'],
+  [AIProviderType.CUSTOM_OPENAI]: ['gpt-4o-mini', 'llama3.1'],
+};
+
 export const AiAgentsView: React.FC = () => {
   const qc = useQueryClient();
   const { data: providers = [] } = useQuery({
@@ -26,7 +51,8 @@ export const AiAgentsView: React.FC = () => {
   const [pType, setPType] = useState<string>(AIProviderType.OPENAI);
   const [pKey, setPKey] = useState('');
   const [pUrl, setPUrl] = useState('');
-  const [mName, setMName] = useState('gpt-4o-mini');
+  const [mName, setMName] = useState(PROVIDER_MODELS[AIProviderType.OPENAI][0]);
+  const [useCustomModel, setUseCustomModel] = useState(false);
 
   const [aName, setAName] = useState('');
   const [aPrompt, setAPrompt] = useState('You are a helpful customer support assistant.');
@@ -179,7 +205,12 @@ export const AiAgentsView: React.FC = () => {
           <div className="grid grid-cols-2 gap-2">
             <select
               value={pType}
-              onChange={(e) => setPType(e.target.value)}
+              onChange={(e) => {
+                const nextType = e.target.value;
+                setPType(nextType);
+                setUseCustomModel(false);
+                setMName(PROVIDER_MODELS[nextType]?.[0] || '');
+              }}
               className="px-3 py-2 rounded-lg border border-border bg-background text-sm"
             >
               {Object.values(AIProviderType).map((t) => (
@@ -188,14 +219,36 @@ export const AiAgentsView: React.FC = () => {
                 </option>
               ))}
             </select>
+            <select
+              value={useCustomModel ? '__custom__' : mName}
+              onChange={(e) => {
+                if (e.target.value === '__custom__') {
+                  setUseCustomModel(true);
+                  setMName('');
+                } else {
+                  setUseCustomModel(false);
+                  setMName(e.target.value);
+                }
+              }}
+              className="px-3 py-2 rounded-lg border border-border bg-background text-sm"
+            >
+              {(PROVIDER_MODELS[pType] || []).map((m) => (
+                <option key={m} value={m}>
+                  {m}
+                </option>
+              ))}
+              <option value="__custom__">Custom model...</option>
+            </select>
+          </div>
+          {useCustomModel && (
             <input
               required
               value={mName}
               onChange={(e) => setMName(e.target.value)}
-              placeholder="Model (e.g. gpt-4o-mini)"
-              className="px-3 py-2 rounded-lg border border-border bg-background text-sm"
+              placeholder="Enter custom model name (e.g. gemini-2.5-flash)"
+              className="w-full px-3 py-2 rounded-lg border border-border bg-background text-sm"
             />
-          </div>
+          )}
           <input
             type="password"
             value={pKey}

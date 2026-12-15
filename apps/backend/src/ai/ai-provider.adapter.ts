@@ -167,6 +167,7 @@ export class AiProviderAdapter {
     start: number,
   ): Promise<LlmCompletionResult> {
     const base = (params.baseUrl || 'https://generativelanguage.googleapis.com/v1beta').replace(/\/$/, '');
+    const cleanModel = params.modelName.trim().replace(/^models\//i, '');
     const systemMsg = params.messages.find((m) => m.role === 'system')?.content;
     const contents = params.messages
       .filter((m) => m.role !== 'system')
@@ -176,7 +177,7 @@ export class AiProviderAdapter {
       }));
 
     const res = await fetch(
-      `${base}/models/${encodeURIComponent(params.modelName)}:generateContent?key=${encodeURIComponent(params.apiKey)}`,
+      `${base}/models/${encodeURIComponent(cleanModel)}:generateContent?key=${encodeURIComponent(params.apiKey)}`,
       {
         method: 'POST',
         signal,
