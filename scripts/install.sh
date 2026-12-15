@@ -101,15 +101,31 @@ echo "[2/5] Setting up WAHA directory and environment..."
 mkdir -p "$ROOT_DIR/waha/sessions"
 
 WAHA_KEY_RAND=$(openssl rand -hex 24)
+WAHA_DASH_PASS_RAND=$(openssl rand -hex 16)
+WAHA_SWAGGER_PASS_RAND=$(openssl rand -hex 16)
 
 if [ ! -f "$ROOT_DIR/waha/.env" ]; then
   cp "$ROOT_DIR/waha/.env.example" "$ROOT_DIR/waha/.env"
   sed -i.bak "s/change_me_waha_api_key/$WAHA_KEY_RAND/" "$ROOT_DIR/waha/.env"
+  sed -i.bak "s/change_me_waha_dashboard_password/$WAHA_DASH_PASS_RAND/" "$ROOT_DIR/waha/.env"
+  sed -i.bak "s/change_me_waha_swagger_password/$WAHA_SWAGGER_PASS_RAND/" "$ROOT_DIR/waha/.env"
   rm -f "$ROOT_DIR/waha/.env.bak"
-  echo "Created waha/.env with generated WAHA_API_KEY"
+  echo "Created waha/.env with generated WAHA_API_KEY, Dashboard & Swagger passwords"
 else
   WAHA_KEY_RAND=$(grep '^WAHA_API_KEY=' "$ROOT_DIR/waha/.env" | cut -d= -f2- || echo "$WAHA_KEY_RAND")
-  echo "waha/.env already exists (preserving existing configuration)"
+  if ! grep -q '^WAHA_DASHBOARD_USERNAME=' "$ROOT_DIR/waha/.env"; then
+    echo "WAHA_DASHBOARD_USERNAME=admin" >> "$ROOT_DIR/waha/.env"
+  fi
+  if ! grep -q '^WAHA_DASHBOARD_PASSWORD=' "$ROOT_DIR/waha/.env"; then
+    echo "WAHA_DASHBOARD_PASSWORD=$WAHA_DASH_PASS_RAND" >> "$ROOT_DIR/waha/.env"
+  fi
+  if ! grep -q '^WHATSAPP_SWAGGER_USERNAME=' "$ROOT_DIR/waha/.env"; then
+    echo "WHATSAPP_SWAGGER_USERNAME=admin" >> "$ROOT_DIR/waha/.env"
+  fi
+  if ! grep -q '^WHATSAPP_SWAGGER_PASSWORD=' "$ROOT_DIR/waha/.env"; then
+    echo "WHATSAPP_SWAGGER_PASSWORD=$WAHA_SWAGGER_PASS_RAND" >> "$ROOT_DIR/waha/.env"
+  fi
+  echo "waha/.env already exists (ensured Dashboard & Swagger credentials)"
 fi
 
 # ----------------------------------------------------------------------------
@@ -248,6 +264,10 @@ ENCRYPTION_KEY:      ${ENCRYPTION_KEY}
 Local URL:           http://127.0.0.1:3000
 Internal Docker URL: http://waha:3000 (use this in Integrations UI)
 WAHA_API_KEY:        ${WAHA_API_KEY}
+Dashboard User:      ${WAHA_DASHBOARD_USERNAME:-admin}
+Dashboard Password:  ${WAHA_DASHBOARD_PASSWORD}
+Swagger User:        ${WHATSAPP_SWAGGER_USERNAME:-admin}
+Swagger Password:    ${WHATSAPP_SWAGGER_PASSWORD}
 Engine:              ${WHATSAPP_DEFAULT_ENGINE:-NOWEB}
 Sessions Folder:     $ROOT_DIR/waha/sessions
 
@@ -320,6 +340,10 @@ echo -e "${C_CYAN}--- WAHA (Self-Hosted WhatsApp) ---${C_RESET}"
 echo -e " Local URL:           ${C_BLUE}http://127.0.0.1:3000${C_RESET}"
 echo -e " Internal Docker URL: ${C_BLUE}http://waha:3000${C_RESET} (use this in Integrations UI)"
 echo -e " WAHA_API_KEY:        ${C_MAGENTA}${WAHA_API_KEY}${C_RESET}"
+echo -e " Dashboard User:      ${C_BOLD}${WAHA_DASHBOARD_USERNAME:-admin}${C_RESET}"
+echo -e " Dashboard Password:  ${C_MAGENTA}${WAHA_DASHBOARD_PASSWORD}${C_RESET}"
+echo -e " Swagger User:        ${C_BOLD}${WHATSAPP_SWAGGER_USERNAME:-admin}${C_RESET}"
+echo -e " Swagger Password:    ${C_MAGENTA}${WHATSAPP_SWAGGER_PASSWORD}${C_RESET}"
 echo -e " Engine:              ${C_BOLD}${WHATSAPP_DEFAULT_ENGINE:-NOWEB}${C_RESET}"
 echo -e " Sessions Folder:     ${C_BOLD}$ROOT_DIR/waha/sessions${C_RESET}"
 echo ""
