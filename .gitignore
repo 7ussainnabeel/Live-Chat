@@ -10,14 +10,26 @@ out/
 .next/
 .expo/
 web-build/
+coverage/
+*.tsbuildinfo
 apps/desktop/web-dist/
 apps/desktop/release/
+apps/mobile/android/
+apps/mobile/ios/
+*.apk
+*.aab
+*.ipa
+*.dmg
+*.exe
+*.AppImage
+*.deb
 
 # Environment & Secrets
 .env
-.env.local
-.env.*.local
+.env.*
+!.env.example
 waha/.env
+!waha/.env.example
 waha/sessions/
 credentials
 *.pem
