@@ -119,6 +119,35 @@ export class WahaConnector implements ChannelConnector {
     return { ok: res.ok, status: res.status };
   }
 
+  async resolvePhoneFromLid(
+    connection: ChannelConnection,
+    credentials: Record<string, string>,
+    lid: string,
+  ): Promise<string | null> {
+    const config = (connection.config || {}) as Record<string, string>;
+    const serverUrl = (credentials.serverUrl || config.serverUrl || 'http://waha:3000').replace(/\/$/, '');
+    const session = config.sessionName || 'default';
+    if (!serverUrl || !lid) return null;
+
+    try {
+      const res = await this.fetchWaha(
+        serverUrl,
+        `/api/${encodeURIComponent(session)}/lids/${encodeURIComponent(lid)}`,
+        { headers: this.headers(credentials.apiKey) },
+      );
+      if (!res.ok) return null;
+      const data = (await res.json()) as { pn?: string };
+      const pn = String(data.pn || '');
+      if (pn && (pn.endsWith('@c.us') || pn.endsWith('@s.whatsapp.net'))) {
+        const digits = pn.split('@')[0].replace(/\D/g, '');
+        return digits || null;
+      }
+      return null;
+    } catch {
+      return null;
+    }
+  }
+
   async sendMessage(params: {
     connection: ChannelConnection;
     credentials: Record<string, string>;

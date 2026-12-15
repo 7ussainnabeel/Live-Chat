@@ -137,7 +137,10 @@ export class MessagingService {
     } else {
       await this.prisma.customer.update({
         where: { id: customer.id },
-        data: { lastInteractionAt: new Date() },
+        data: {
+          lastInteractionAt: new Date(),
+          ...(!customer.phone && input.customerPhone ? { phone: input.customerPhone } : {}),
+        },
       });
     }
 

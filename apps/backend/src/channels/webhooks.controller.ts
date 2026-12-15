@@ -15,6 +15,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { CryptoService } from '../common/crypto.service';
 import { MessagingService } from '../messaging/messaging.service';
 import { WhatsAppCloudConnector } from './connectors/whatsapp-cloud.connector';
+import { WahaConnector } from './connectors/waha.connector';
 import { ChannelType, DeliveryStatus, MessageType } from '@livechat/shared';
 
 @Controller('webhooks')
@@ -24,6 +25,7 @@ export class WebhooksController {
     private readonly cryptoService: CryptoService,
     private readonly messagingService: MessagingService,
     private readonly whatsappCloud: WhatsAppCloudConnector,
+    private readonly waha: WahaConnector,
   ) {}
 
   /**
@@ -100,10 +102,38 @@ export class WebhooksController {
         return { ok: true, ignored: true };
       }
 
-      const phone = from.split('@')[0];
       const rawData = (payload._data || {}) as Record<string, unknown>;
       const rawKey = (rawData.key || {}) as Record<string, unknown>;
       const rawMsg = (rawData.message || {}) as Record<string, unknown>;
+
+      // Resolve real phone number (WhatsApp @lid IDs are NOT phone numbers)
+      const phoneCandidates = [
+        from,
+        String(rawKey.remoteJidAlt || ''),
+        String(rawKey.participantAlt || ''),
+        String(payload.senderPn || ''),
+        String(rawData.senderPn || ''),
+        String(payload.participant || ''),
+      ];
+      let realDigits: string | null = null;
+      for (const candidate of phoneCandidates) {
+        if (candidate.endsWith('@c.us') || candidate.endsWith('@s.whatsapp.net')) {
+          const digits = candidate.split('@')[0].replace(/\D/g, '');
+          if (digits) {
+            realDigits = digits;
+            break;
+          }
+        }
+      }
+
+      if (!realDigits && from.endsWith('@lid')) {
+        const connRecord = await this.prisma.channelConnection.findUnique({ where: { id: connectionId } });
+        if (connRecord) {
+          const creds = this.cryptoService.decryptJson<Record<string, string>>(connRecord.encryptedCredentials);
+          realDigits = await this.waha.resolvePhoneFromLid(connRecord, creds, from);
+        }
+      }
+
       const extId = String(payload.id || rawKey.id || `${Date.now()}`);
       const text = String(
         payload.body ||
@@ -119,6 +149,7 @@ export class WebhooksController {
         return { ok: true, ignored: true };
       }
 
+      const fallbackLabel = realDigits || from.split('@')[0];
       return this.messagingService.ingestInboundMessage({
         organizationId,
         channelConnectionId: connectionId,
@@ -126,8 +157,8 @@ export class WebhooksController {
         externalMessageId: extId,
         externalThreadId: from,
         customerExternalId: from,
-        customerName: String(rawData.notifyName || rawData.pushName || phone),
-        customerPhone: phone ? `+${phone.replace(/\D/g, '')}` : undefined,
+        customerName: String(rawData.notifyName || rawData.pushName || fallbackLabel),
+        customerPhone: realDigits ? `+${realDigits}` : undefined,
         content: text || '[Media attachment]',
         messageType: hasMedia ? MessageType.IMAGE : MessageType.TEXT,
         metadata: body,
