@@ -4,6 +4,7 @@ import {
   Controller,
   Delete,
   Get,
+  NotFoundException,
   Param,
   Patch,
   Post,
@@ -81,6 +82,24 @@ export class AiController {
     });
     const { encryptedApiKey: _k, ...safe } = created;
     return safe;
+  }
+
+  @Roles(UserRole.SUPER_ADMIN, UserRole.ADMIN)
+  @Delete('providers/:id')
+  async deleteProvider(@CurrentUser() user: AuthUser, @Param('id') id: string) {
+    const provider = await this.prisma.aIProvider.findFirst({
+      where: { id, organizationId: user.organizationId },
+    });
+    if (!provider) throw new NotFoundException('AI Provider not found');
+
+    await this.prisma.$transaction(async (tx) => {
+      await tx.aIAgent.deleteMany({
+        where: { providerId: id, organizationId: user.organizationId },
+      });
+      await tx.aIProvider.delete({ where: { id } });
+    });
+
+    return { deleted: true, id };
   }
 
   // ---- Models ----
@@ -187,6 +206,18 @@ export class AiController {
     }
 
     return agent;
+  }
+
+  @Roles(UserRole.SUPER_ADMIN, UserRole.ADMIN)
+  @Delete('agents/:id')
+  async deleteAgent(@CurrentUser() user: AuthUser, @Param('id') id: string) {
+    const agent = await this.prisma.aIAgent.findFirst({
+      where: { id, organizationId: user.organizationId },
+    });
+    if (!agent) throw new NotFoundException('AI Agent not found');
+
+    await this.prisma.aIAgent.delete({ where: { id } });
+    return { deleted: true, id };
   }
 
   @Roles(UserRole.SUPER_ADMIN, UserRole.ADMIN)

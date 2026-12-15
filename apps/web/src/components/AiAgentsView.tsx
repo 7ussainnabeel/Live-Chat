@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { Bot, Plus, Cpu } from 'lucide-react';
+import { Bot, Plus, Cpu, Trash2 } from 'lucide-react';
 import { apiFetch } from '../store/appStore';
 import { AIProviderType, AIOperatingMode } from '@livechat/shared';
 
@@ -25,6 +25,7 @@ export const AiAgentsView: React.FC = () => {
   const [aPrompt, setAPrompt] = useState('You are a helpful customer support assistant.');
   const [aProviderId, setAProviderId] = useState('');
   const [aModelId, setAModelId] = useState('');
+  const [deletingId, setDeletingId] = useState<string | null>(null);
 
   const addProvider = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -69,6 +70,33 @@ export const AiAgentsView: React.FC = () => {
     });
     setAName('');
     qc.invalidateQueries({ queryKey: ['ai-agents'] });
+  };
+
+  const deleteProvider = async (id: string, providerName: string) => {
+    if (!window.confirm(`Delete AI Provider "${providerName}"? Any AI agents using this provider will also be deleted.`)) {
+      return;
+    }
+    setDeletingId(id);
+    try {
+      await apiFetch(`/ai/providers/${id}`, { method: 'DELETE' });
+      qc.invalidateQueries({ queryKey: ['ai-providers'] });
+      qc.invalidateQueries({ queryKey: ['ai-agents'] });
+    } finally {
+      setDeletingId(null);
+    }
+  };
+
+  const deleteAgent = async (id: string, agentName: string) => {
+    if (!window.confirm(`Delete AI Agent "${agentName}"?`)) {
+      return;
+    }
+    setDeletingId(id);
+    try {
+      await apiFetch(`/ai/agents/${id}`, { method: 'DELETE' });
+      qc.invalidateQueries({ queryKey: ['ai-agents'] });
+    } finally {
+      setDeletingId(null);
+    }
   };
 
   return (
@@ -174,21 +202,69 @@ export const AiAgentsView: React.FC = () => {
         </form>
       </div>
 
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-        {agents.map((a) => (
-          <div key={a.id} className="p-4 rounded-xl border border-border bg-card space-y-2">
-            <div className="flex items-center justify-between">
-              <span className="font-semibold text-sm">{a.name}</span>
-              <span className="text-[10px] px-2 py-0.5 rounded bg-violet-100 dark:bg-violet-950 text-violet-700 dark:text-violet-300">
-                {a.operatingMode}
-              </span>
-            </div>
-            <div className="text-xs text-muted-foreground">
-              {a.provider.name} • {a.model.displayName}
-            </div>
+      {providers.length > 0 && (
+        <div className="space-y-3">
+          <h2 className="font-semibold text-sm text-muted-foreground">Configured AI Providers</h2>
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+            {providers.map((p) => (
+              <div key={p.id} className="p-4 rounded-xl border border-border bg-card space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-semibold text-sm truncate">{p.name}</span>
+                  <div className="flex items-center gap-1.5">
+                    {p.isDefault && (
+                      <span className="text-[10px] px-2 py-0.5 rounded bg-primary/10 text-primary font-medium">
+                        Default
+                      </span>
+                    )}
+                    <button
+                      onClick={() => deleteProvider(p.id, p.name)}
+                      disabled={deletingId === p.id}
+                      className="p-1 rounded-md text-red-500 hover:bg-red-500/10 disabled:opacity-50"
+                      title="Delete AI Provider"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                </div>
+                <div className="text-xs text-muted-foreground">
+                  {p.providerType} • {p.models.map((m) => m.displayName).join(', ') || 'No models'}
+                </div>
+              </div>
+            ))}
           </div>
-        ))}
-      </div>
+        </div>
+      )}
+
+      {agents.length > 0 && (
+        <div className="space-y-3">
+          <h2 className="font-semibold text-sm text-muted-foreground">AI Agents</h2>
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+            {agents.map((a) => (
+              <div key={a.id} className="p-4 rounded-xl border border-border bg-card space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-semibold text-sm truncate">{a.name}</span>
+                  <div className="flex items-center gap-1.5">
+                    <span className="text-[10px] px-2 py-0.5 rounded bg-violet-100 dark:bg-violet-950 text-violet-700 dark:text-violet-300">
+                      {a.operatingMode}
+                    </span>
+                    <button
+                      onClick={() => deleteAgent(a.id, a.name)}
+                      disabled={deletingId === a.id}
+                      className="p-1 rounded-md text-red-500 hover:bg-red-500/10 disabled:opacity-50"
+                      title="Delete AI Agent"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                </div>
+                <div className="text-xs text-muted-foreground">
+                  {a.provider.name} • {a.model.displayName}
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
     </div>
   );
 };
