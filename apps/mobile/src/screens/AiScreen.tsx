@@ -46,6 +46,7 @@ export function AiScreen({ theme }: { theme: ThemeColors }) {
 
   // Agent form
   const [aName, setAName] = useState('');
+  const [aListingsUrl, setAListingsUrl] = useState('');
   const [aPrompt, setAPrompt] = useState('You are a helpful customer support assistant.');
 
   // Property form
@@ -160,10 +161,12 @@ export function AiScreen({ theme }: { theme: ThemeColors }) {
           providerId: prov.id,
           modelId: mod.id,
           systemInstructions: aPrompt.trim(),
+          listingsWebsiteUrl: aListingsUrl.trim() || undefined,
           operatingMode: 'FULLY_AUTOMATIC',
         }),
       });
       setAName('');
+      setAListingsUrl('');
       load();
     } catch (err) {
       Alert.alert('Error', (err as Error).message);
@@ -294,6 +297,14 @@ export function AiScreen({ theme }: { theme: ThemeColors }) {
                 style={[styles.input, { backgroundColor: theme.surfaceMuted, color: theme.text }]}
               />
               <TextInput
+                value={aListingsUrl}
+                onChangeText={setAListingsUrl}
+                placeholder="Public Listings Website URL (optional)"
+                placeholderTextColor={theme.textMuted}
+                autoCapitalize="none"
+                style={[styles.input, { backgroundColor: theme.surfaceMuted, color: theme.text }]}
+              />
+              <TextInput
                 value={aPrompt}
                 onChangeText={setAPrompt}
                 placeholder="System Instructions"
@@ -317,6 +328,11 @@ export function AiScreen({ theme }: { theme: ThemeColors }) {
                 <Text style={[styles.itemSub, { color: theme.textMuted }]}>
                   {a.provider.name} • {a.model.displayName} • {a.operatingMode}
                 </Text>
+                {a.listingsWebsiteUrl && (
+                  <Text style={{ color: theme.primary, fontSize: 11 }} numberOfLines={1}>
+                    {a.listingsWebsiteUrl}
+                  </Text>
+                )}
               </View>
             ))}
           </>

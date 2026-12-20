@@ -57,6 +57,7 @@ export interface AiAgentRow {
   name: string;
   operatingMode: string;
   systemInstructions: string;
+  listingsWebsiteUrl?: string | null;
   provider: { id: string; name: string };
   model: { id: string; displayName: string };
 }

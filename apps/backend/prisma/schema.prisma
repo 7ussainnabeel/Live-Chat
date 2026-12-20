@@ -636,6 +636,7 @@ model AIAgent {
   tone                 String   @default("Friendly")
   supportedLanguages   String[] @default(["en", "ar"])
   assignedChannels     String[] @default([])
+  listingsWebsiteUrl   String?
   departmentId         String?  @db.Uuid
   businessHoursId      String?  @db.Uuid
   operatingMode        String   @default("FULLY_AUTOMATIC")

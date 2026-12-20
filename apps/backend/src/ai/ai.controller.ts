@@ -263,6 +263,7 @@ export class AiController {
       tone?: string;
       supportedLanguages?: string[];
       assignedChannels?: string[];
+      listingsWebsiteUrl?: string;
       departmentId?: string;
       operatingMode?: string;
       knowledgeBaseIds?: string[];
@@ -280,6 +281,7 @@ export class AiController {
         tone: body.tone || 'Friendly',
         supportedLanguages: body.supportedLanguages || ['en', 'ar'],
         assignedChannels: body.assignedChannels || [],
+        listingsWebsiteUrl: body.listingsWebsiteUrl || null,
         departmentId: body.departmentId,
         operatingMode: body.operatingMode || 'FULLY_AUTOMATIC',
       },

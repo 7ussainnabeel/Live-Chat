@@ -99,7 +99,7 @@ export class AiToolsService {
           ];
         }
 
-        const [listings, kbMatches] = await Promise.all([
+        const [listings, kbMatches, agent, urlDoc] = await Promise.all([
           this.prisma.propertyListing.findMany({
             where,
             orderBy: { createdAt: 'desc' },
@@ -110,7 +110,36 @@ export class AiToolsService {
             query: [query, location, propertyType, purpose].filter(Boolean).join(' ') || 'property listing',
             limit: 4,
           }),
+          this.prisma.aIAgent.findUnique({
+            where: { id: params.aiAgentId },
+            select: { listingsWebsiteUrl: true },
+          }),
+          this.prisma.aIDocument.findFirst({
+            where: {
+              organizationId: params.organizationId,
+              sourceType: 'URL',
+              isEnabled: true,
+              sourceUrl: { not: null },
+            },
+            orderBy: { createdAt: 'desc' },
+            select: { sourceUrl: true },
+          }),
         ]);
+
+        const targetWebsiteUrl =
+          String(params.input.websiteUrl || '').trim() ||
+          agent?.listingsWebsiteUrl ||
+          urlDoc?.sourceUrl ||
+          '';
+
+        const websiteLiveListings = targetWebsiteUrl
+          ? await this.fetchPublicListingsFromWebsite(targetWebsiteUrl, {
+              query,
+              location,
+              propertyType,
+              purpose,
+            })
+          : null;
 
         output = {
           availableListings: listings.map((l) => ({
@@ -127,11 +156,17 @@ export class AiToolsService {
             features: l.features,
             description: l.description,
           })),
+          websiteLiveListings,
           websiteAndKbMatches: kbMatches.map((k) => ({
             source: k.documentTitle,
             excerpt: k.content,
           })),
         };
+        break;
+      }
+      case 'fetch_listing_page': {
+        const url = String(params.input.url || '').trim();
+        output = await this.fetchListingDetailPage(url);
         break;
       }
       case 'get_location_info': {
@@ -358,5 +393,173 @@ export class AiToolsService {
     });
 
     return { status: 'EXECUTED', output };
+  }
+
+  private isSafePublicUrl(rawUrl: string): URL | null {
+    try {
+      const parsed = new URL(rawUrl);
+      if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null;
+      const host = parsed.hostname.toLowerCase();
+      if (
+        host === 'localhost' ||
+        host === '127.0.0.1' ||
+        host === '0.0.0.0' ||
+        host === '::1' ||
+        host === 'waha' ||
+        host === 'backend' ||
+        host === 'postgres' ||
+        host === 'redis' ||
+        host.startsWith('10.') ||
+        host.startsWith('192.168.') ||
+        host.startsWith('169.254.') ||
+        /^172\.(1[6-9]|2\d|3[01])\./.test(host)
+      ) {
+        return null;
+      }
+      return parsed;
+    } catch {
+      return null;
+    }
+  }
+
+  private stripHtml(html: string): string {
+    return html
+      .replace(/<script[\s\S]*?<\/script>/gi, ' ')
+      .replace(/<style[\s\S]*?<\/style>/gi, ' ')
+      .replace(/<[^>]+>/g, ' ')
+      .replace(/&nbsp;/gi, ' ')
+      .replace(/&amp;/gi, '&')
+      .replace(/\s+/g, ' ')
+      .trim();
+  }
+
+  private async fetchHtml(url: string): Promise<string | null> {
+    const safeUrl = this.isSafePublicUrl(url);
+    if (!safeUrl) return null;
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 10000);
+    try {
+      const res = await fetch(safeUrl.toString(), {
+        signal: controller.signal,
+        headers: {
+          'User-Agent': 'Mozilla/5.0 (compatible; OmniChatAI/1.0; +https://omnichat.local)',
+          Accept: 'text/html,application/xhtml+xml,application/json;q=0.9,*/*;q=0.8',
+        },
+      });
+      if (!res.ok) return null;
+      return await res.text();
+    } catch {
+      return null;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  private extractJsonLd(html: string): unknown[] {
+    const items: unknown[] = [];
+    const regex = /<script[^>]*type=["']application\/ld\+json["'][^>]*>([\s\S]*?)<\/script>/gi;
+    let m: RegExpExecArray | null;
+    while ((m = regex.exec(html)) !== null) {
+      try {
+        items.push(JSON.parse(m[1].trim()));
+      } catch {
+        // ignore invalid JSON-LD
+      }
+    }
+    return items.slice(0, 10);
+  }
+
+  private extractCandidateLinks(html: string, baseUrl: string, keywords: string[]) {
+    const base = new URL(baseUrl);
+    const links: Array<{ url: string; label: string; score: number }> = [];
+    const seen = new Set<string>();
+    const anchorRegex = /<a\b[^>]*href=["']([^"'#]+)["'][^>]*>([\s\S]*?)<\/a>/gi;
+    let m: RegExpExecArray | null;
+
+    while ((m = anchorRegex.exec(html)) !== null) {
+      const rawHref = m[1].trim();
+      if (!rawHref || rawHref.startsWith('mailto:') || rawHref.startsWith('tel:') || rawHref.startsWith('javascript:')) {
+        continue;
+      }
+      let resolved: URL;
+      try {
+        resolved = new URL(rawHref, base);
+      } catch {
+        continue;
+      }
+      if (resolved.hostname !== base.hostname) continue;
+      const href = resolved.toString();
+      if (seen.has(href) || href === base.toString()) continue;
+      seen.add(href);
+
+      const label = this.stripHtml(m[2]).slice(0, 160);
+      const haystack = `${href} ${label}`.toLowerCase();
+      let score = 0;
+      if (/property|listing|villa|apartment|flat|rent|sale|buy|house|land|office|unit|estate/i.test(haystack)) {
+        score += 2;
+      }
+      for (const kw of keywords) {
+        if (kw && haystack.includes(kw.toLowerCase())) {
+          score += 3;
+        }
+      }
+      if (score > 0 && label.length >= 3) {
+        links.push({ url: href, label, score });
+      }
+    }
+
+    return links.sort((a, b) => b.score - a.score).slice(0, 8);
+  }
+
+  private async fetchListingDetailPage(url: string): Promise<Record<string, unknown>> {
+    const html = await this.fetchHtml(url);
+    if (!html) return { url, error: 'Unable to fetch public listing URL' };
+
+    const titleMatch = html.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
+    const ogTitle = html.match(/<meta[^>]*property=["']og:title["'][^>]*content=["']([^"']+)["']/i)?.[1];
+    const ogDesc = html.match(/<meta[^>]*property=["']og:description["'][^>]*content=["']([^"']+)["']/i)?.[1];
+    const jsonLd = this.extractJsonLd(html);
+    const textExcerpt = this.stripHtml(html).slice(0, 2500);
+
+    return {
+      url,
+      title: ogTitle || (titleMatch ? this.stripHtml(titleMatch[1]) : url),
+      summary: ogDesc || undefined,
+      structuredData: jsonLd.length ? jsonLd : undefined,
+      pageText: textExcerpt,
+    };
+  }
+
+  private async fetchPublicListingsFromWebsite(
+    websiteUrl: string,
+    filters: { query: string; location: string; propertyType: string; purpose: string },
+  ): Promise<Record<string, unknown>> {
+    const html = await this.fetchHtml(websiteUrl);
+    if (!html) {
+      return { websiteUrl, error: 'Could not reach public listings website URL' };
+    }
+
+    const keywords = [filters.location, filters.propertyType, filters.purpose, ...filters.query.split(/\s+/)]
+      .map((k) => k.trim())
+      .filter((k) => k.length >= 2);
+
+    const jsonLd = this.extractJsonLd(html);
+    const candidateLinks = this.extractCandidateLinks(html, websiteUrl, keywords);
+
+    // Fetch up to 3 top matching listing detail pages so the AI has full details & direct URLs
+    const detailedListings = await Promise.all(
+      candidateLinks.slice(0, 3).map(async (link) => {
+        const detail = await this.fetchListingDetailPage(link.url);
+        return { linkLabel: link.label, ...detail };
+      }),
+    );
+
+    return {
+      websiteUrl,
+      structuredData: jsonLd.length ? jsonLd : undefined,
+      matchingLinks: candidateLinks.map((l) => ({ title: l.label, url: l.url })),
+      detailedListings,
+      pageExcerpt: this.stripHtml(html).slice(0, 2500),
+    };
   }
 }

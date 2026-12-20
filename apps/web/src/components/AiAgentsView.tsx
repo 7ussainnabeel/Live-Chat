@@ -37,7 +37,7 @@ export const AiAgentsView: React.FC = () => {
   });
   const { data: agents = [] } = useQuery({
     queryKey: ['ai-agents'],
-    queryFn: () => apiFetch<Array<{ id: string; name: string; description?: string; systemInstructions: string; operatingMode: string; providerId: string; modelId: string; provider: { id: string; name: string }; model: { id: string; displayName: string } }>>('/ai/agents'),
+    queryFn: () => apiFetch<Array<{ id: string; name: string; description?: string; systemInstructions: string; listingsWebsiteUrl?: string | null; operatingMode: string; providerId: string; modelId: string; provider: { id: string; name: string }; model: { id: string; displayName: string } }>>('/ai/agents'),
   });
   const { data: properties = [] } = useQuery({
     queryKey: ['ai-properties'],
@@ -58,6 +58,7 @@ export const AiAgentsView: React.FC = () => {
   const [aPrompt, setAPrompt] = useState('You are a helpful customer support assistant.');
   const [aProviderId, setAProviderId] = useState('');
   const [aModelId, setAModelId] = useState('');
+  const [aListingsUrl, setAListingsUrl] = useState('');
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [testResults, setTestResults] = useState<Record<string, { ok: boolean; text: string }>>({});
 
@@ -73,6 +74,7 @@ export const AiAgentsView: React.FC = () => {
   const [eaProviderId, setEaProviderId] = useState('');
   const [eaMode, setEaMode] = useState<string>(AIOperatingMode.FULLY_AUTOMATIC);
   const [eaPrompt, setEaPrompt] = useState('');
+  const [eaListingsUrl, setEaListingsUrl] = useState('');
 
   const [propTitle, setPropTitle] = useState('');
   const [propType, setPropType] = useState('APARTMENT');
@@ -120,10 +122,12 @@ export const AiAgentsView: React.FC = () => {
         providerId: prov.id,
         modelId: mod.id,
         systemInstructions: aPrompt,
+        listingsWebsiteUrl: aListingsUrl.trim() || undefined,
         operatingMode: AIOperatingMode.FULLY_AUTOMATIC,
       }),
     });
     setAName('');
+    setAListingsUrl('');
     qc.invalidateQueries({ queryKey: ['ai-agents'] });
   };
 
@@ -231,6 +235,7 @@ export const AiAgentsView: React.FC = () => {
     setEaProviderId(a.providerId || a.provider.id);
     setEaMode(a.operatingMode);
     setEaPrompt(a.systemInstructions || '');
+    setEaListingsUrl(a.listingsWebsiteUrl || '');
   };
 
   const saveEditAgent = async (e: React.FormEvent) => {
@@ -244,6 +249,7 @@ export const AiAgentsView: React.FC = () => {
         name: eaName,
         operatingMode: eaMode,
         systemInstructions: eaPrompt,
+        listingsWebsiteUrl: eaListingsUrl.trim() || null,
         ...(prov ? { providerId: prov.id } : {}),
         ...(mod ? { modelId: mod.id } : {}),
       }),
@@ -365,6 +371,12 @@ export const AiAgentsView: React.FC = () => {
               </option>
             ))}
           </select>
+          <input
+            value={aListingsUrl}
+            onChange={(e) => setAListingsUrl(e.target.value)}
+            placeholder="Public Listings Website URL (e.g. https://yoursite.com/properties)"
+            className="w-full px-3 py-2 rounded-lg border border-border bg-background text-sm"
+          />
           <textarea
             required
             rows={3}
@@ -532,6 +544,12 @@ export const AiAgentsView: React.FC = () => {
                         ))}
                       </select>
                     </div>
+                    <input
+                      value={eaListingsUrl}
+                      onChange={(e) => setEaListingsUrl(e.target.value)}
+                      placeholder="Public Listings Website URL (optional)"
+                      className="w-full px-2.5 py-1.5 rounded-lg border border-border bg-background text-xs"
+                    />
                     <textarea
                       required
                       rows={3}
@@ -577,6 +595,11 @@ export const AiAgentsView: React.FC = () => {
                     <div className="text-xs text-muted-foreground">
                       {a.provider.name} • {a.model.displayName}
                     </div>
+                    {a.listingsWebsiteUrl && (
+                      <div className="text-[11px] text-primary truncate">
+                        Listings URL: {a.listingsWebsiteUrl}
+                      </div>
+                    )}
                   </>
                 )}
               </div>
