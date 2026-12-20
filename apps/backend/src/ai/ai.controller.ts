@@ -19,6 +19,7 @@ import { CryptoService } from '../common/crypto.service';
 import { KnowledgeService } from './knowledge.service';
 import { AiOrchestratorService } from './ai-orchestrator.service';
 import { AiProviderAdapter } from './ai-provider.adapter';
+import { AiToolsService } from './ai-tools.service';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { RolesGuard } from '../auth/guards/roles.guard';
 import { Roles } from '../auth/decorators/roles.decorator';
@@ -34,6 +35,7 @@ export class AiController {
     private readonly knowledge: KnowledgeService,
     private readonly orchestrator: AiOrchestratorService,
     private readonly adapter: AiProviderAdapter,
+    private readonly aiTools: AiToolsService,
   ) {}
 
   // ---- Providers ----
@@ -480,6 +482,16 @@ export class AiController {
         features: body.features || [],
       },
     });
+  }
+
+  @Roles(UserRole.SUPER_ADMIN, UserRole.ADMIN)
+  @Post('properties/import-url')
+  importPropertiesFromUrl(
+    @CurrentUser() user: AuthUser,
+    @Body() body: { url: string },
+  ) {
+    if (!body.url?.trim()) throw new BadRequestException('Public website URL is required');
+    return this.aiTools.importListingsFromWebsite(user.organizationId, body.url.trim());
   }
 
   @Roles(UserRole.SUPER_ADMIN, UserRole.ADMIN)

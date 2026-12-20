@@ -42,7 +42,7 @@ export const AiAgentsView: React.FC = () => {
   const { data: properties = [] } = useQuery({
     queryKey: ['ai-properties'],
     queryFn: () =>
-      apiFetch<Array<{ id: string; title: string; propertyType: string; purpose: string; location: string; price: number; currency: string; bedrooms?: number | null; status: string }>>(
+      apiFetch<Array<{ id: string; title: string; propertyType: string; purpose: string; location: string; price: number; currency: string; bedrooms?: number | null; url?: string | null; status: string }>>(
         '/ai/properties',
       ),
   });
@@ -83,6 +83,9 @@ export const AiAgentsView: React.FC = () => {
   const [propPrice, setPropPrice] = useState('');
   const [propBedrooms, setPropBedrooms] = useState('');
   const [propUrl, setPropUrl] = useState('');
+  const [importUrl, setImportUrl] = useState('');
+  const [importing, setImporting] = useState(false);
+  const [importMsg, setImportMsg] = useState<string | null>(null);
 
   const addProvider = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -200,6 +203,26 @@ export const AiAgentsView: React.FC = () => {
   const deleteProperty = async (id: string) => {
     await apiFetch(`/ai/properties/${id}`, { method: 'DELETE' });
     qc.invalidateQueries({ queryKey: ['ai-properties'] });
+  };
+
+  const handleImportFromWebsite = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!importUrl.trim()) return;
+    setImporting(true);
+    setImportMsg(null);
+    try {
+      const res = await apiFetch<{ importedCount: number }>('/ai/properties/import-url', {
+        method: 'POST',
+        body: JSON.stringify({ url: importUrl.trim() }),
+      });
+      setImportMsg(`Collected ${res.importedCount} listing(s) from website.`);
+      setImportUrl('');
+      qc.invalidateQueries({ queryKey: ['ai-properties'] });
+    } catch (err) {
+      setImportMsg(`Import failed: ${(err as Error).message}`);
+    } finally {
+      setImporting(false);
+    }
   };
 
   const startEditProvider = (p: (typeof providers)[number]) => {
@@ -613,6 +636,26 @@ export const AiAgentsView: React.FC = () => {
         <h2 className="font-semibold text-sm text-muted-foreground flex items-center gap-2">
           <Building2 className="w-4 h-4 text-primary" /> Live Property Listings (AI Property Search & Location Tools)
         </h2>
+
+        <form onSubmit={handleImportFromWebsite} className="p-4 rounded-xl border border-border bg-card flex flex-col md:flex-row gap-3 items-stretch md:items-center">
+          <input
+            required
+            type="url"
+            value={importUrl}
+            onChange={(e) => setImportUrl(e.target.value)}
+            placeholder="Paste Public Listings Website URL (e.g. https://yoursite.com/properties)"
+            className="flex-1 px-3 py-2 rounded-lg border border-border bg-background text-sm"
+          />
+          <button
+            type="submit"
+            disabled={importing}
+            className="px-4 py-2 rounded-lg bg-violet-600 text-white text-sm font-medium inline-flex items-center justify-center gap-1 disabled:opacity-50"
+          >
+            <Plus className="w-4 h-4" /> {importing ? 'Collecting...' : 'Collect Listings from Website'}
+          </button>
+          {importMsg && <span className="text-xs text-muted-foreground">{importMsg}</span>}
+        </form>
+
         <form onSubmit={addProperty} className="p-4 rounded-xl border border-border bg-card grid grid-cols-1 md:grid-cols-4 gap-3">
           <input
             required
@@ -683,9 +726,19 @@ export const AiAgentsView: React.FC = () => {
                   {prop.propertyType} • {prop.purpose} • {prop.location}
                 </div>
                 <div className="text-xs font-medium">
-                  {prop.price.toLocaleString()} {prop.currency}
+                  {prop.price > 0 ? `${prop.price.toLocaleString()} ${prop.currency}` : 'Price on website'}
                   {prop.bedrooms ? ` • ${prop.bedrooms} BR` : ''}
                 </div>
+                {prop.url && (
+                  <a
+                    href={prop.url}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="text-[11px] text-primary hover:underline block truncate"
+                  >
+                    {prop.url}
+                  </a>
+                )}
               </div>
             ))}
           </div>

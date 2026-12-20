@@ -562,4 +562,106 @@ export class AiToolsService {
       pageExcerpt: this.stripHtml(html).slice(0, 2500),
     };
   }
+
+  private parseListingFields(title: string, text: string, url: string) {
+    const combined = `${title} ${text}`;
+    const priceMatch = combined.match(/(?:BHD|BD|USD|\$|AED|SAR)\s*([0-9][0-9,]*(?:\.[0-9]+)?)|([0-9][0-9,]*(?:\.[0-9]+)?)\s*(?:BHD|BD|USD|AED|SAR)/i);
+    const rawPrice = (priceMatch?.[1] || priceMatch?.[2] || '0').replace(/,/g, '');
+    const price = Number(rawPrice) || 0;
+
+    const currencyMatch = combined.match(/\b(BHD|BD|USD|AED|SAR)\b/i);
+    const currency = currencyMatch ? (currencyMatch[1].toUpperCase() === 'BD' ? 'BHD' : currencyMatch[1].toUpperCase()) : 'BHD';
+
+    const brMatch = combined.match(/(\d+)\s*(?:BR|bed|beds|bedroom|bedrooms)\b/i);
+    const bedrooms = brMatch ? Number(brMatch[1]) : null;
+
+    const purpose = /\brent|rental|lease|monthly\b/i.test(combined) ? 'RENT' : 'SALE';
+    const propertyType = /\bvilla\b/i.test(combined)
+      ? 'VILLA'
+      : /\bland|plot\b/i.test(combined)
+      ? 'LAND'
+      : /\boffice\b/i.test(combined)
+      ? 'OFFICE'
+      : /\bcommercial|shop|warehouse\b/i.test(combined)
+      ? 'COMMERCIAL'
+      : 'APARTMENT';
+
+    const locMatch = combined.match(/\b(?:in|at|location[:\s]+)\s*([A-Z][a-zA-Z\s]{2,25})/);
+    const location = locMatch ? locMatch[1].trim() : new URL(url).hostname;
+
+    return { price, currency, bedrooms, purpose, propertyType, location };
+  }
+
+  async importListingsFromWebsite(organizationId: string, websiteUrl: string) {
+    const safe = this.isSafePublicUrl(websiteUrl);
+    if (!safe) {
+      throw new ForbiddenException('Invalid or disallowed public website URL');
+    }
+
+    const html = await this.fetchHtml(safe.toString());
+    if (!html) {
+      throw new ForbiddenException('Could not fetch the public listings website URL');
+    }
+
+    const candidateLinks = this.extractCandidateLinks(html, safe.toString(), [
+      'property',
+      'listing',
+      'villa',
+      'apartment',
+      'rent',
+      'sale',
+    ]);
+
+    const targets = candidateLinks.length > 0 ? candidateLinks.slice(0, 10) : [{ url: safe.toString(), label: safe.hostname, score: 1 }];
+    const imported: Array<{ id: string; title: string; url: string | null }> = [];
+
+    for (const target of targets) {
+      const detail = await this.fetchListingDetailPage(target.url);
+      if (detail.error) continue;
+
+      const title = String(detail.title || target.label || target.url).slice(0, 160);
+      const pageText = String(detail.pageText || '');
+      const summary = detail.summary ? String(detail.summary) : pageText.slice(0, 300);
+      const parsed = this.parseListingFields(title, pageText, target.url);
+
+      const existing = await this.prisma.propertyListing.findFirst({
+        where: { organizationId, url: target.url },
+      });
+
+      const saved = existing
+        ? await this.prisma.propertyListing.update({
+            where: { id: existing.id },
+            data: {
+              title,
+              propertyType: parsed.propertyType,
+              purpose: parsed.purpose,
+              location: parsed.location,
+              price: parsed.price,
+              currency: parsed.currency,
+              bedrooms: parsed.bedrooms,
+              description: summary,
+              status: 'AVAILABLE',
+            },
+          })
+        : await this.prisma.propertyListing.create({
+            data: {
+              organizationId,
+              title,
+              propertyType: parsed.propertyType,
+              purpose: parsed.purpose,
+              location: parsed.location,
+              price: parsed.price,
+              currency: parsed.currency,
+              bedrooms: parsed.bedrooms,
+              url: target.url,
+              description: summary,
+              status: 'AVAILABLE',
+            },
+          });
+
+      imported.push({ id: saved.id, title: saved.title, url: saved.url });
+    }
+
+    return { importedCount: imported.length, listings: imported };
+  }
 }
