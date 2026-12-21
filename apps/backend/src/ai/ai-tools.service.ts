@@ -91,16 +91,7 @@ export class AiToolsService {
       case 'search_properties': {
         const location = String(params.input.location || '').trim();
         const rawPropType = String(params.input.propertyType || '').trim().toUpperCase();
-        const propertyType =
-          rawPropType === 'FLAT' || rawPropType === 'FLATS' || rawPropType === 'STUDIO' || rawPropType === 'PENTHOUSE' || rawPropType === 'DUPLEX' || rawPropType === 'APARTMENTS' || rawPropType === 'شقة'
-            ? 'APARTMENT'
-            : rawPropType === 'HOUSE' || rawPropType === 'TOWNHOUSE' || rawPropType === 'VILLAS' || rawPropType === 'فيلا' || rawPropType === 'بيت'
-            ? 'VILLA'
-            : rawPropType === 'PLOT' || rawPropType === 'أرض'
-            ? 'LAND'
-            : rawPropType === 'SHOP' || rawPropType === 'WAREHOUSE' || rawPropType === 'تجاري'
-            ? 'COMMERCIAL'
-            : rawPropType;
+        const propertyType = this.normalizePropertyType(rawPropType);
         const rawPurpose = String(params.input.purpose || '').trim().toUpperCase();
         const purpose =
           rawPurpose === 'BUY' || rawPurpose === 'FOR SALE' || rawPurpose === 'للبيع'
@@ -195,6 +186,7 @@ export class AiToolsService {
 
         let listings = strictListings;
         let searchNote = 'Exact matches found.';
+        let didYouMeanLocations: string[] = [];
 
         // Fallback 1: drop free-text query if strict filters returned nothing
         if (listings.length === 0 && where.OR) {
@@ -206,6 +198,40 @@ export class AiToolsService {
           });
           if (listings.length > 0) {
             searchNote = 'Matched by propertyType/location/purpose/budget (relaxed text query).';
+          }
+        }
+
+        // Fallback 1b: fuzzy location match for typos/slight spelling differences (e.g. "jufair" -> "juffair")
+        if (listings.length === 0 && cleanLocation && !isBroadCountryOrCity) {
+          const fuzzyLocs = await this.findBestFuzzyLocations(params.organizationId, cleanLocation);
+          if (fuzzyLocs.length > 0) {
+            didYouMeanLocations = fuzzyLocs.slice(0, 5).map((m) => m.location);
+            const targetLocs = fuzzyLocs.slice(0, 2).map((m) => m.location);
+            listings = await this.prisma.propertyListing.findMany({
+              where: {
+                organizationId: params.organizationId,
+                status: 'AVAILABLE',
+                location: { in: targetLocs },
+                ...(propertyType ? { propertyType } : {}),
+                ...(purpose ? { purpose } : {}),
+              },
+              orderBy: { createdAt: 'desc' },
+              take: 10,
+            });
+            if (listings.length === 0 && propertyType) {
+              listings = await this.prisma.propertyListing.findMany({
+                where: {
+                  organizationId: params.organizationId,
+                  status: 'AVAILABLE',
+                  location: { in: targetLocs },
+                },
+                orderBy: { createdAt: 'desc' },
+                take: 10,
+              });
+            }
+            if (listings.length > 0) {
+              searchNote = `Fuzzy location match for "${location}" -> ${targetLocs.join(', ')}.`;
+            }
           }
         }
 
@@ -263,6 +289,7 @@ export class AiToolsService {
 
         output = {
           searchNote,
+          ...(didYouMeanLocations.length ? { didYouMeanLocations } : {}),
           totalAvailableInDatabase: totalOrgListings,
           availableListings: listings.map((l) => ({
             id: l.id,
@@ -294,7 +321,8 @@ export class AiToolsService {
       case 'get_location_info': {
         const area = String(params.input.area || params.input.location || '').trim();
         const query = String(params.input.query || area || 'area facilities schools').trim();
-        const [kbResults, areaStats] = await Promise.all([
+        const cleanArea = area.replace(/^al[\s-]+/i, '').trim();
+        let [kbResults, areaStats] = await Promise.all([
           this.knowledge.searchKnowledge({
             organizationId: params.organizationId,
             query: `${area} ${query}`.trim(),
@@ -304,15 +332,36 @@ export class AiToolsService {
             where: {
               organizationId: params.organizationId,
               status: 'AVAILABLE',
-              ...(area ? { location: { contains: area, mode: 'insensitive' } } : {}),
+              ...(cleanArea ? { location: { contains: cleanArea, mode: 'insensitive' } } : {}),
             },
             select: { propertyType: true, purpose: true, price: true, currency: true },
             take: 20,
           }),
         ]);
 
+        let matchedArea = area;
+        let didYouMeanAreas: string[] = [];
+        if (areaStats.length === 0 && cleanArea) {
+          const fuzzyLocs = await this.findBestFuzzyLocations(params.organizationId, cleanArea);
+          if (fuzzyLocs.length > 0) {
+            didYouMeanAreas = fuzzyLocs.slice(0, 5).map((m) => m.location);
+            matchedArea = fuzzyLocs[0].location;
+            areaStats = await this.prisma.propertyListing.findMany({
+              where: {
+                organizationId: params.organizationId,
+                status: 'AVAILABLE',
+                location: matchedArea,
+              },
+              select: { propertyType: true, purpose: true, price: true, currency: true },
+              take: 20,
+            });
+          }
+        }
+
         const prices = areaStats.map((p) => p.price);
         output = {
+          area: matchedArea,
+          ...(didYouMeanAreas.length ? { didYouMeanAreas } : {}),
           area: area || 'General',
           availablePropertiesCount: areaStats.length,
           priceRange: prices.length
@@ -542,6 +591,92 @@ export class AiToolsService {
     } catch {
       return null;
     }
+  }
+
+  private normalizeFuzzyText(input: string): string {
+    return input
+      .toLowerCase()
+      .replace(/^al[\s-]+/i, '')
+      .replace(/[^a-z0-9\u0600-\u06ff]/g, '')
+      .replace(/(.)\1+/g, '$1');
+  }
+
+  private levenshtein(a: string, b: string): number {
+    if (a === b) return 0;
+    if (!a.length) return b.length;
+    if (!b.length) return a.length;
+    const dp = Array.from({ length: a.length + 1 }, (_, i) => i);
+    for (let j = 1; j <= b.length; j++) {
+      let prev = dp[0];
+      dp[0] = j;
+      for (let i = 1; i <= a.length; i++) {
+        const temp = dp[i];
+        dp[i] =
+          a[i - 1] === b[j - 1]
+            ? prev
+            : 1 + Math.min(prev, dp[i], dp[i - 1]);
+        prev = temp;
+      }
+    }
+    return dp[a.length];
+  }
+
+  private fuzzySimilarity(a: string, b: string): number {
+    const na = this.normalizeFuzzyText(a);
+    const nb = this.normalizeFuzzyText(b);
+    if (!na || !nb) return 0;
+    if (na === nb) return 1;
+    if (na.includes(nb) || nb.includes(na)) return 0.9;
+    const dist = this.levenshtein(na, nb);
+    return 1 - dist / Math.max(na.length, nb.length);
+  }
+
+  private normalizePropertyType(raw: string): string {
+    const up = raw.trim().toUpperCase();
+    if (!up) return '';
+    if (
+      ['FLAT', 'FLATS', 'STUDIO', 'PENTHOUSE', 'DUPLEX', 'APARTMENT', 'APARTMENTS', 'شقة', 'شقق'].includes(up) ||
+      this.fuzzySimilarity(up, 'APARTMENT') >= 0.72 ||
+      this.fuzzySimilarity(up, 'FLAT') >= 0.72
+    ) {
+      return 'APARTMENT';
+    }
+    if (
+      ['HOUSE', 'TOWNHOUSE', 'VILLA', 'VILLAS', 'فيلا', 'بيت'].includes(up) ||
+      this.fuzzySimilarity(up, 'VILLA') >= 0.72 ||
+      this.fuzzySimilarity(up, 'HOUSE') >= 0.75
+    ) {
+      return 'VILLA';
+    }
+    if (['PLOT', 'LAND', 'أرض'].includes(up) || this.fuzzySimilarity(up, 'LAND') >= 0.75) {
+      return 'LAND';
+    }
+    if (['OFFICE', 'مكتب'].includes(up) || this.fuzzySimilarity(up, 'OFFICE') >= 0.72) {
+      return 'OFFICE';
+    }
+    if (
+      ['SHOP', 'WAREHOUSE', 'COMMERCIAL', 'تجاري'].includes(up) ||
+      this.fuzzySimilarity(up, 'COMMERCIAL') >= 0.72
+    ) {
+      return 'COMMERCIAL';
+    }
+    return up;
+  }
+
+  private async findBestFuzzyLocations(
+    organizationId: string,
+    inputLocation: string,
+  ): Promise<Array<{ location: string; score: number }>> {
+    const rows = await this.prisma.propertyListing.findMany({
+      where: { organizationId, status: 'AVAILABLE' },
+      distinct: ['location'],
+      select: { location: true },
+      take: 300,
+    });
+    return rows
+      .map((r) => ({ location: r.location, score: this.fuzzySimilarity(inputLocation, r.location) }))
+      .filter((r) => r.score >= 0.58)
+      .sort((a, b) => b.score - a.score);
   }
 
   private stripHtml(html: string): string {
