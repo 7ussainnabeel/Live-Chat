@@ -552,6 +552,167 @@ export class AiToolsService {
     };
   }
 
+  private async fetchJson(url: string): Promise<unknown | null> {
+    const safeUrl = this.isSafePublicUrl(url);
+    if (!safeUrl) return null;
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 10000);
+    try {
+      const res = await fetch(safeUrl.toString(), {
+        signal: controller.signal,
+        headers: {
+          'User-Agent': 'Mozilla/5.0 (compatible; OmniChatAI/1.0)',
+          Accept: 'application/json, text/plain, */*',
+        },
+      });
+      if (!res.ok) return null;
+      const text = await res.text();
+      if (!text || (!text.trim().startsWith('{') && !text.trim().startsWith('['))) return null;
+      return JSON.parse(text);
+    } catch {
+      return null;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  private mapJsonRecordToListing(
+    rec: Record<string, unknown>,
+    baseOrigin: string,
+  ): {
+    title: string;
+    propertyType: string;
+    purpose: string;
+    location: string;
+    price: number;
+    currency: string;
+    bedrooms: number | null;
+    bathrooms: number | null;
+    areaSqm: number | null;
+    url: string;
+    description: string;
+  } | null {
+    const title = String(
+      rec.title || rec.name || rec.heading || (rec.title as Record<string, unknown>)?.rendered || '',
+    ).trim();
+    if (!title || title.length < 3) return null;
+
+    const rawUrl = String(rec.url || rec.link || rec.permalink || rec.slug || rec.id || '');
+    let url = baseOrigin;
+    if (rawUrl.startsWith('http://') || rawUrl.startsWith('https://')) {
+      url = rawUrl;
+    } else if (rawUrl.startsWith('/')) {
+      url = `${baseOrigin}${rawUrl}`;
+    } else if (rawUrl) {
+      url = `${baseOrigin}/properties/${rawUrl}`;
+    }
+
+    const price = Number(String(rec.price || rec.amount || rec.rent || '0').replace(/[^0-9.]/g, '')) || 0;
+    const currency = String(rec.currency || 'BHD').toUpperCase();
+    const bedrooms = rec.bedrooms !== undefined ? Number(rec.bedrooms) : rec.beds !== undefined ? Number(rec.beds) : null;
+    const bathrooms = rec.bathrooms !== undefined ? Number(rec.bathrooms) : null;
+    const areaSqm = rec.areaSqm !== undefined ? Number(rec.areaSqm) : rec.area !== undefined ? Number(rec.area) : null;
+
+    const rawPurpose = String(rec.purpose || rec.listingType || rec.type || rec.category || '').toUpperCase();
+    const purpose = rawPurpose.includes('RENT') ? 'RENT' : 'SALE';
+
+    const rawType = String(rec.propertyType || rec.category || rec.type || title).toUpperCase();
+    const propertyType = rawType.includes('VILLA')
+      ? 'VILLA'
+      : rawType.includes('LAND') || rawType.includes('PLOT')
+      ? 'LAND'
+      : rawType.includes('OFFICE')
+      ? 'OFFICE'
+      : rawType.includes('COMMERCIAL')
+      ? 'COMMERCIAL'
+      : rawType.includes('APARTMENT') || rawType.includes('FLAT')
+      ? 'APARTMENT'
+      : 'PROPERTY';
+
+    const location = String(rec.location || rec.area || rec.city || rec.address || 'Bahrain').trim();
+    const description = this.stripHtml(String(rec.description || rec.summary || rec.excerpt || '')).slice(0, 400);
+
+    return {
+      title: title.slice(0, 160),
+      propertyType,
+      purpose,
+      location,
+      price,
+      currency,
+      bedrooms: bedrooms !== null && !Number.isNaN(bedrooms) ? bedrooms : null,
+      bathrooms: bathrooms !== null && !Number.isNaN(bathrooms) ? bathrooms : null,
+      areaSqm: areaSqm !== null && !Number.isNaN(areaSqm) ? areaSqm : null,
+      url,
+      description,
+    };
+  }
+
+  private extractListingsFromJsonPayload(payload: unknown, baseOrigin: string) {
+    const rawArray: unknown[] = Array.isArray(payload)
+      ? payload
+      : payload && typeof payload === 'object'
+      ? ((
+          (payload as Record<string, unknown>).items ||
+          (payload as Record<string, unknown>).data ||
+          (payload as Record<string, unknown>).properties ||
+          (payload as Record<string, unknown>).listings ||
+          (payload as Record<string, unknown>).results ||
+          []
+        ) as unknown[])
+      : [];
+
+    if (!Array.isArray(rawArray)) return [];
+    return rawArray
+      .filter((x): x is Record<string, unknown> => Boolean(x && typeof x === 'object'))
+      .map((rec) => this.mapJsonRecordToListing(rec, baseOrigin))
+      .filter((x): x is NonNullable<typeof x> => Boolean(x));
+  }
+
+  private async discoverJsonApiListings(safe: URL, baseHtml: string | null, searchQuery?: string) {
+    // 1. Check if the URL itself returns JSON
+    const directJson = await this.fetchJson(safe.toString());
+    if (directJson) {
+      const mapped = this.extractListingsFromJsonPayload(directJson, safe.origin);
+      if (mapped.length > 0) return mapped;
+    }
+
+    // 2. Check __NEXT_DATA__ embedded in HTML
+    if (baseHtml) {
+      const nextMatch = baseHtml.match(/<script[^>]*id=["']__NEXT_DATA__["'][^>]*>([\s\S]*?)<\/script>/i);
+      if (nextMatch) {
+        try {
+          const nextJson = JSON.parse(nextMatch[1]) as Record<string, unknown>;
+          const props = ((nextJson.props as Record<string, unknown>)?.pageProps || {}) as Record<string, unknown>;
+          const mapped = this.extractListingsFromJsonPayload(props, safe.origin);
+          if (mapped.length > 0) return mapped;
+        } catch {
+          // ignore
+        }
+      }
+    }
+
+    // 3. Probe common public property JSON API endpoints
+    const qs = searchQuery ? `?search=${encodeURIComponent(searchQuery)}` : '?limit=3000';
+    const apiCandidates = [
+      `${safe.origin}/api/properties${qs}`,
+      `${safe.origin}/api/listings${qs}`,
+      `${safe.origin}/api/v1/properties${qs}`,
+      `${safe.origin}/api/public/properties${qs}`,
+      `${safe.origin}/wp-json/wp/v2/properties?per_page=100`,
+      `${safe.origin}/wp-json/wp/v2/estate_property?per_page=100`,
+    ];
+
+    for (const apiUrl of apiCandidates) {
+      const json = await this.fetchJson(apiUrl);
+      if (json) {
+        const mapped = this.extractListingsFromJsonPayload(json, safe.origin);
+        if (mapped.length > 0) return mapped;
+      }
+    }
+
+    return [];
+  }
+
   private async discoverSitemapUrls(origin: string, maxUrls = 3500): Promise<string[]> {
     const sitemapCandidates = [
       `${origin}/sitemap_index.xml`,
@@ -693,6 +854,15 @@ export class AiToolsService {
       this.discoverSitemapUrls(safe.origin, 3500),
     ]);
 
+    const jsonListings = await this.discoverJsonApiListings(safe, baseHtml, searchTerm);
+    const matchingJsonListings = jsonListings
+      .filter((item) => {
+        if (keywords.length === 0) return true;
+        const hay = `${item.title} ${item.location} ${item.propertyType} ${item.purpose} ${item.description}`.toLowerCase();
+        return keywords.some((kw) => hay.includes(kw));
+      })
+      .slice(0, 10);
+
     const scored = new Map<string, { url: string; label: string; score: number }>();
     const addCandidate = (url: string, label: string, bonus = 0) => {
       const hay = `${url} ${label}`.toLowerCase();
@@ -738,7 +908,8 @@ export class AiToolsService {
 
     return {
       websiteUrl,
-      totalWebsiteUrlsIndexed: sitemapUrls.length || topMatches.length,
+      totalWebsiteUrlsIndexed: jsonListings.length || sitemapUrls.length || topMatches.length,
+      matchingJsonListings,
       matchingLinks: topMatches.map((l) => ({ title: l.label, url: l.url })),
       detailedListings,
       pageExcerpt: baseHtml ? this.stripHtml(baseHtml).slice(0, 1500) : '',
@@ -766,7 +937,9 @@ export class AiToolsService {
       ? 'OFFICE'
       : /\bcommercial|shop|warehouse\b/i.test(combined)
       ? 'COMMERCIAL'
-      : 'APARTMENT';
+      : /\bapartment|flat\b/i.test(combined)
+      ? 'APARTMENT'
+      : 'PROPERTY';
 
     const locMatch = combined.match(/\b(?:in|at|location[:\s]+)\s*([A-Z][a-zA-Z\s]{2,25})/);
     const location = locMatch ? locMatch[1].trim() : new URL(url).hostname;
@@ -808,6 +981,55 @@ export class AiToolsService {
   }
 
   private async runBackgroundWebsiteImport(organizationId: string, safe: URL) {
+    const baseHtml = await this.fetchHtml(safe.toString());
+    const jsonListings = await this.discoverJsonApiListings(safe, baseHtml);
+
+    if (jsonListings.length > 0) {
+      this.importJobs.set(organizationId, {
+        status: 'RUNNING',
+        websiteUrl: safe.toString(),
+        totalDiscovered: jsonListings.length,
+        importedCount: 0,
+        updatedAt: new Date().toISOString(),
+      });
+
+      let importedCount = 0;
+      for (const item of jsonListings) {
+        const existing = await this.prisma.propertyListing.findFirst({
+          where: { organizationId, url: item.url, title: item.title },
+        });
+        if (existing) {
+          await this.prisma.propertyListing.update({
+            where: { id: existing.id },
+            data: { ...item, status: 'AVAILABLE' },
+          });
+        } else {
+          await this.prisma.propertyListing.create({
+            data: { organizationId, ...item, status: 'AVAILABLE' },
+          });
+        }
+        importedCount++;
+        if (importedCount % 25 === 0) {
+          this.importJobs.set(organizationId, {
+            status: 'RUNNING',
+            websiteUrl: safe.toString(),
+            totalDiscovered: jsonListings.length,
+            importedCount,
+            updatedAt: new Date().toISOString(),
+          });
+        }
+      }
+
+      this.importJobs.set(organizationId, {
+        status: 'COMPLETED',
+        websiteUrl: safe.toString(),
+        totalDiscovered: jsonListings.length,
+        importedCount,
+        updatedAt: new Date().toISOString(),
+      });
+      return;
+    }
+
     const sitemapUrls = await this.discoverSitemapUrls(safe.origin, 3500);
     const propertySitemapUrls = sitemapUrls.filter((u) =>
       /property|listing|estate|villa|apartment|flat|rent|sale|land|office|unit/i.test(u),
@@ -826,7 +1048,16 @@ export class AiToolsService {
     }
 
     if (targets.length === 0) {
-      targets = [{ url: safe.toString(), label: safe.hostname }];
+      this.importJobs.set(organizationId, {
+        status: 'FAILED',
+        websiteUrl: safe.toString(),
+        totalDiscovered: 0,
+        importedCount: 0,
+        error:
+          'No individual property links, sitemap, or public JSON API found at this URL. If this site is client-rendered, paste its JSON API endpoint URL instead.',
+        updatedAt: new Date().toISOString(),
+      });
+      return;
     }
 
     this.importJobs.set(organizationId, {
