@@ -593,7 +593,13 @@ export class AiToolsService {
     description: string;
   } | null {
     const title = String(
-      rec.title || rec.name || rec.heading || (rec.title as Record<string, unknown>)?.rendered || '',
+      rec.title_en ||
+        rec.title ||
+        rec.name ||
+        rec.title_ar ||
+        rec.heading ||
+        (rec.title as Record<string, unknown>)?.rendered ||
+        '',
     ).trim();
     if (!title || title.length < 3) return null;
 
@@ -609,14 +615,31 @@ export class AiToolsService {
 
     const price = Number(String(rec.price || rec.amount || rec.rent || '0').replace(/[^0-9.]/g, '')) || 0;
     const currency = String(rec.currency || 'BHD').toUpperCase();
-    const bedrooms = rec.bedrooms !== undefined ? Number(rec.bedrooms) : rec.beds !== undefined ? Number(rec.beds) : null;
-    const bathrooms = rec.bathrooms !== undefined ? Number(rec.bathrooms) : null;
-    const areaSqm = rec.areaSqm !== undefined ? Number(rec.areaSqm) : rec.area !== undefined ? Number(rec.area) : null;
+    const bedrooms =
+      rec.bedrooms !== undefined && rec.bedrooms !== null
+        ? Number(rec.bedrooms)
+        : rec.beds !== undefined && rec.beds !== null
+        ? Number(rec.beds)
+        : null;
+    const bathrooms =
+      rec.bathrooms !== undefined && rec.bathrooms !== null ? Number(rec.bathrooms) : null;
+    const areaSqm =
+      rec.area_sqm !== undefined && rec.area_sqm !== null
+        ? Number(rec.area_sqm)
+        : rec.size_sqm !== undefined && rec.size_sqm !== null
+        ? Number(rec.size_sqm)
+        : rec.areaSqm !== undefined && rec.areaSqm !== null
+        ? Number(rec.areaSqm)
+        : null;
 
-    const rawPurpose = String(rec.purpose || rec.listingType || rec.type || rec.category || '').toUpperCase();
+    const rawPurpose = String(
+      rec.purpose || rec.listing_type || rec.listingType || rec.type || rec.category || '',
+    ).toUpperCase();
     const purpose = rawPurpose.includes('RENT') ? 'RENT' : 'SALE';
 
-    const rawType = String(rec.propertyType || rec.category || rec.type || title).toUpperCase();
+    const rawType = String(
+      rec.property_type || rec.propertyType || rec.category || rec.type || title,
+    ).toUpperCase();
     const propertyType = rawType.includes('VILLA')
       ? 'VILLA'
       : rawType.includes('LAND') || rawType.includes('PLOT')
@@ -629,8 +652,12 @@ export class AiToolsService {
       ? 'APARTMENT'
       : 'PROPERTY';
 
-    const location = String(rec.location || rec.area || rec.city || rec.address || 'Bahrain').trim();
-    const description = this.stripHtml(String(rec.description || rec.summary || rec.excerpt || '')).slice(0, 400);
+    const location = String(
+      rec.location || rec.area_name || rec.area || rec.governorate || rec.city || rec.address || 'Bahrain',
+    ).trim();
+    const description = this.stripHtml(
+      String(rec.description_en || rec.description || rec.description_ar || rec.summary || rec.excerpt || ''),
+    ).slice(0, 400);
 
     return {
       title: title.slice(0, 160),
@@ -668,7 +695,12 @@ export class AiToolsService {
       .filter((x): x is NonNullable<typeof x> => Boolean(x));
   }
 
-  private async discoverJsonApiListings(safe: URL, baseHtml: string | null, searchQuery?: string) {
+  private async discoverJsonApiListings(
+    safe: URL,
+    baseHtml: string | null,
+    searchQuery?: string,
+    auth?: { email?: string; password?: string; bearerToken?: string },
+  ) {
     // 1. Check if the URL itself returns JSON
     const directJson = await this.fetchJson(safe.toString());
     if (directJson) {
@@ -704,18 +736,39 @@ export class AiToolsService {
 
     if (baseHtml) {
       const scriptSrcs: string[] = [];
-      const scriptRegex = /<script\b[^>]*src=["']([^"']+)["'][^>]*>/gi;
+      const assetRegex = /(?:<script\b[^>]*src|<link\b[^>]*rel=["']modulepreload["'][^>]*href)=["']([^"']+)["'][^>]*>/gi;
+      const hrefFirstRegex = /<link\b[^>]*href=["']([^"']+\.js)["'][^>]*rel=["']modulepreload["'][^>]*>/gi;
       let sm: RegExpExecArray | null;
-      while ((sm = scriptRegex.exec(baseHtml)) !== null && scriptSrcs.length < 4) {
+      while ((sm = assetRegex.exec(baseHtml)) !== null && scriptSrcs.length < 10) {
         try {
           const resolved = new URL(sm[1], safe);
-          if (resolved.hostname === safe.hostname) {
+          if (resolved.hostname === safe.hostname && !scriptSrcs.includes(resolved.toString())) {
             scriptSrcs.push(resolved.toString());
           }
         } catch {
           // ignore
         }
       }
+      while ((sm = hrefFirstRegex.exec(baseHtml)) !== null && scriptSrcs.length < 10) {
+        try {
+          const resolved = new URL(sm[1], safe);
+          if (resolved.hostname === safe.hostname && !scriptSrcs.includes(resolved.toString())) {
+            scriptSrcs.push(resolved.toString());
+          }
+        } catch {
+          // ignore
+        }
+      }
+
+      let foundSbUrl: string | null = null;
+      let foundSbKey: string | null = null;
+      const tableNames = new Set([
+        'website_properties',
+        'properties',
+        'listings',
+        'property_listings',
+        'real_estate_listings',
+      ]);
 
       for (const sUrl of scriptSrcs) {
         const js = await this.fetchHtml(sUrl);
@@ -733,32 +786,69 @@ export class AiToolsService {
           apiCandidates.add(rm[1]);
         }
 
-        // Supabase REST API detection in public SPA bundles
-        const sbUrlMatch = js.match(/https:\/\/[a-z0-9-]+\.supabase\.co/i);
-        const sbKeyMatch = js.match(/eyJ[A-Za-z0-9_-]{20,}\.[A-Za-z0-9_-]{20,}\.[A-Za-z0-9_-]{20,}/);
-        if (sbUrlMatch && sbKeyMatch) {
-          const tableNames = new Set(['properties', 'listings', 'property_listings', 'real_estate_listings']);
-          const fromRegex = /\.from\(\s*["'`]([a-zA-Z0-9_]+)["'`]\s*\)/g;
-          let fm: RegExpExecArray | null;
-          while ((fm = fromRegex.exec(js)) !== null) {
-            tableNames.add(fm[1]);
+        // Supabase REST API detection in public SPA bundles (script or modulepreload)
+        if (!foundSbUrl) {
+          const sbUrlMatch = js.match(/https:\/\/[a-z0-9-]+\.supabase\.co/i);
+          if (sbUrlMatch) foundSbUrl = sbUrlMatch[0];
+        }
+        if (!foundSbKey) {
+          const sbKeyMatch = js.match(/eyJ[A-Za-z0-9_-]{20,}\.[A-Za-z0-9_-]{20,}\.[A-Za-z0-9_-]{20,}/);
+          if (sbKeyMatch) foundSbKey = sbKeyMatch[0];
+        }
+        const fromRegex = /\.from\(\s*["'`]([a-zA-Z0-9_]+)["'`]\s*\)/g;
+        let fm: RegExpExecArray | null;
+        while ((fm = fromRegex.exec(js)) !== null) {
+          tableNames.add(fm[1]);
+        }
+      }
+
+      if (foundSbUrl && foundSbKey) {
+        let authToken = auth?.bearerToken || foundSbKey;
+        if (auth?.email && auth?.password) {
+          const loginRes = await fetch(`${foundSbUrl}/auth/v1/token?grant_type=password`, {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              apikey: foundSbKey,
+            },
+            body: JSON.stringify({ email: auth.email, password: auth.password }),
+          });
+          if (!loginRes.ok) {
+            throw new ForbiddenException(`Website login failed (${loginRes.status}): ${await loginRes.text()}`);
           }
-          for (const table of tableNames) {
-            try {
-              const sbRes = await fetch(`${sbUrlMatch[0]}/rest/v1/${table}?select=*&limit=3000`, {
-                headers: {
-                  apikey: sbKeyMatch[0],
-                  Authorization: `Bearer ${sbKeyMatch[0]}`,
+          const loginData = (await loginRes.json()) as { access_token?: string };
+          if (loginData.access_token) {
+            authToken = loginData.access_token;
+          }
+        }
+
+        for (const table of tableNames) {
+          try {
+            const allRows: unknown[] = [];
+            const PAGE_SIZE = 1000;
+            for (let offset = 0; offset < 5000; offset += PAGE_SIZE) {
+              const sbRes = await fetch(
+                `${foundSbUrl}/rest/v1/${table}?select=*`,
+                {
+                  headers: {
+                    apikey: foundSbKey,
+                    Authorization: `Bearer ${authToken}`,
+                    Range: `${offset}-${offset + PAGE_SIZE - 1}`,
+                  },
                 },
-              });
-              if (sbRes.ok) {
-                const sbJson = await sbRes.json();
-                const mapped = this.extractListingsFromJsonPayload(sbJson, safe.origin);
-                if (mapped.length > 0) return mapped;
-              }
-            } catch {
-              // ignore
+              );
+              if (!sbRes.ok) break;
+              const pageRows = (await sbRes.json()) as unknown[];
+              if (!Array.isArray(pageRows) || pageRows.length === 0) break;
+              allRows.push(...pageRows);
+              if (pageRows.length < PAGE_SIZE) break;
             }
+            if (allRows.length > 0) {
+              const mapped = this.extractListingsFromJsonPayload(allRows, safe.origin);
+              if (mapped.length > 0) return mapped;
+            }
+          } catch {
+            // ignore
           }
         }
       }
@@ -1019,7 +1109,11 @@ export class AiToolsService {
     return { price, currency, bedrooms, purpose, propertyType, location };
   }
 
-  async importListingsFromWebsite(organizationId: string, websiteUrl: string) {
+  async importListingsFromWebsite(
+    organizationId: string,
+    websiteUrl: string,
+    auth?: { email?: string; password?: string; bearerToken?: string },
+  ) {
     const safe = this.isSafePublicUrl(websiteUrl);
     if (!safe) {
       throw new ForbiddenException('Invalid or disallowed public website URL');
@@ -1040,7 +1134,7 @@ export class AiToolsService {
     this.importJobs.set(organizationId, initialStatus);
 
     // Run full-website crawl & import in background so large sites (2555+ properties) don't timeout
-    void this.runBackgroundWebsiteImport(organizationId, safe).catch((err) => {
+    void this.runBackgroundWebsiteImport(organizationId, safe, auth).catch((err) => {
       this.importJobs.set(organizationId, {
         ...(this.importJobs.get(organizationId) || initialStatus),
         status: 'FAILED',
@@ -1052,9 +1146,13 @@ export class AiToolsService {
     return { started: true, ...initialStatus };
   }
 
-  private async runBackgroundWebsiteImport(organizationId: string, safe: URL) {
+  private async runBackgroundWebsiteImport(
+    organizationId: string,
+    safe: URL,
+    auth?: { email?: string; password?: string; bearerToken?: string },
+  ) {
     const baseHtml = await this.fetchHtml(safe.toString());
-    const jsonListings = await this.discoverJsonApiListings(safe, baseHtml);
+    const jsonListings = await this.discoverJsonApiListings(safe, baseHtml, undefined, auth);
 
     if (jsonListings.length > 0) {
       this.importJobs.set(organizationId, {

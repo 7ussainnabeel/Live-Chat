@@ -92,6 +92,8 @@ export const AiAgentsView: React.FC = () => {
   const [propBedrooms, setPropBedrooms] = useState('');
   const [propUrl, setPropUrl] = useState('');
   const [importUrl, setImportUrl] = useState('');
+  const [importEmail, setImportEmail] = useState('');
+  const [importPassword, setImportPassword] = useState('');
   const [importing, setImporting] = useState(false);
   const [importMsg, setImportMsg] = useState<string | null>(null);
 
@@ -221,7 +223,11 @@ export const AiAgentsView: React.FC = () => {
     try {
       await apiFetch('/ai/properties/import-url', {
         method: 'POST',
-        body: JSON.stringify({ url: importUrl.trim() }),
+        body: JSON.stringify({
+          url: importUrl.trim(),
+          email: importEmail.trim() || undefined,
+          password: importPassword || undefined,
+        }),
       });
       setImportMsg('Full-website property sync started in the background...');
       qc.invalidateQueries({ queryKey: ['ai-properties-import-status'] });
@@ -645,27 +651,45 @@ export const AiAgentsView: React.FC = () => {
           <Building2 className="w-4 h-4 text-primary" /> Live Property Listings ({properties.length}) — AI Property Search & Location Tools
         </h2>
 
-        <form onSubmit={handleImportFromWebsite} className="p-4 rounded-xl border border-border bg-card flex flex-col md:flex-row gap-3 items-stretch md:items-center">
-          <input
-            required
-            type="url"
-            value={importUrl}
-            onChange={(e) => setImportUrl(e.target.value)}
-            placeholder="Paste Public Listings Website URL (e.g. https://yoursite.com/properties)"
-            className="flex-1 px-3 py-2 rounded-lg border border-border bg-background text-sm"
-          />
-          <button
-            type="submit"
-            disabled={importing || importStatus?.status === 'RUNNING'}
-            className="px-4 py-2 rounded-lg bg-violet-600 text-white text-sm font-medium inline-flex items-center justify-center gap-1 disabled:opacity-50"
-          >
-            <Plus className="w-4 h-4" />{' '}
-            {importStatus?.status === 'RUNNING'
-              ? `Syncing (${importStatus.importedCount}/${importStatus.totalDiscovered || '...'})`
-              : importing
-              ? 'Starting...'
-              : 'Collect All Website Listings'}
-          </button>
+        <form onSubmit={handleImportFromWebsite} className="p-4 rounded-xl border border-border bg-card flex flex-col gap-3">
+          <div className="flex flex-col md:flex-row gap-3 items-stretch md:items-center">
+            <input
+              required
+              type="url"
+              value={importUrl}
+              onChange={(e) => setImportUrl(e.target.value)}
+              placeholder="Paste Public Listings Website URL (e.g. https://yoursite.com/properties)"
+              className="flex-1 px-3 py-2 rounded-lg border border-border bg-background text-sm"
+            />
+            <button
+              type="submit"
+              disabled={importing || importStatus?.status === 'RUNNING'}
+              className="px-4 py-2 rounded-lg bg-violet-600 text-white text-sm font-medium inline-flex items-center justify-center gap-1 disabled:opacity-50"
+            >
+              <Plus className="w-4 h-4" />{' '}
+              {importStatus?.status === 'RUNNING'
+                ? `Syncing (${importStatus.importedCount}/${importStatus.totalDiscovered || '...'})`
+                : importing
+                ? 'Starting...'
+                : 'Collect All Website Listings'}
+            </button>
+          </div>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+            <input
+              type="email"
+              value={importEmail}
+              onChange={(e) => setImportEmail(e.target.value)}
+              placeholder="Website Login Email (optional — for protected sites)"
+              className="px-3 py-2 rounded-lg border border-border bg-background text-sm"
+            />
+            <input
+              type="password"
+              value={importPassword}
+              onChange={(e) => setImportPassword(e.target.value)}
+              placeholder="Website Login Password (optional — for protected sites)"
+              className="px-3 py-2 rounded-lg border border-border bg-background text-sm"
+            />
+          </div>
           {(importMsg || (importStatus && importStatus.status !== 'IDLE')) && (
             <span className="text-xs text-muted-foreground">
               {importStatus?.status === 'RUNNING'

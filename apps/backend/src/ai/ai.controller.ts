@@ -488,10 +488,14 @@ export class AiController {
   @Post('properties/import-url')
   importPropertiesFromUrl(
     @CurrentUser() user: AuthUser,
-    @Body() body: { url: string },
+    @Body() body: { url: string; email?: string; password?: string; bearerToken?: string },
   ) {
     if (!body.url?.trim()) throw new BadRequestException('Public website URL is required');
-    return this.aiTools.importListingsFromWebsite(user.organizationId, body.url.trim());
+    return this.aiTools.importListingsFromWebsite(user.organizationId, body.url.trim(), {
+      email: body.email?.trim() || undefined,
+      password: body.password || undefined,
+      bearerToken: body.bearerToken?.trim() || undefined,
+    });
   }
 
   @Get('properties/import-status')
