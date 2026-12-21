@@ -691,16 +691,72 @@ export class AiToolsService {
       }
     }
 
-    // 3. Probe common public property JSON API endpoints
+    // 3. Probe common public property JSON API endpoints + endpoints discovered in SPA JS bundles
     const qs = searchQuery ? `?search=${encodeURIComponent(searchQuery)}` : '?limit=3000';
-    const apiCandidates = [
+    const apiCandidates = new Set<string>([
       `${safe.origin}/api/properties${qs}`,
       `${safe.origin}/api/listings${qs}`,
       `${safe.origin}/api/v1/properties${qs}`,
       `${safe.origin}/api/public/properties${qs}`,
       `${safe.origin}/wp-json/wp/v2/properties?per_page=100`,
       `${safe.origin}/wp-json/wp/v2/estate_property?per_page=100`,
-    ];
+    ]);
+
+    if (baseHtml) {
+      const scriptSrcs: string[] = [];
+      const scriptRegex = /<script\b[^>]*src=["']([^"']+)["'][^>]*>/gi;
+      let sm: RegExpExecArray | null;
+      while ((sm = scriptRegex.exec(baseHtml)) !== null && scriptSrcs.length < 4) {
+        try {
+          const resolved = new URL(sm[1], safe);
+          if (resolved.hostname === safe.hostname) {
+            scriptSrcs.push(resolved.toString());
+          }
+        } catch {
+          // ignore
+        }
+      }
+
+      for (const sUrl of scriptSrcs) {
+        const js = await this.fetchHtml(sUrl);
+        if (!js) continue;
+
+        // Relative or absolute REST API endpoints mentioning properties/listings
+        const relApiRegex = /["'`](\/(?:api|v1|v2|public)\/[a-zA-Z0-9_\/-]*(?:propert|list|estate|unit|search)[a-zA-Z0-9_\/-]*)["'`]/gi;
+        let rm: RegExpExecArray | null;
+        while ((rm = relApiRegex.exec(js)) !== null) {
+          apiCandidates.add(`${safe.origin}${rm[1]}`);
+        }
+
+        const absApiRegex = /(https?:\/\/[a-zA-Z0-9.-]+\/(?:api|v1|v2|public)\/[a-zA-Z0-9_\/-]*(?:propert|list|estate|unit|search)[a-zA-Z0-9_\/-]*)/gi;
+        while ((rm = absApiRegex.exec(js)) !== null) {
+          apiCandidates.add(rm[1]);
+        }
+
+        // Supabase REST API detection in public SPA bundles
+        const sbUrlMatch = js.match(/https:\/\/[a-z0-9-]+\.supabase\.co/i);
+        const sbKeyMatch = js.match(/eyJ[A-Za-z0-9_-]{20,}\.[A-Za-z0-9_-]{20,}\.[A-Za-z0-9_-]{20,}/);
+        if (sbUrlMatch && sbKeyMatch) {
+          for (const table of ['properties', 'listings', 'property_listings', 'real_estate_listings']) {
+            try {
+              const sbRes = await fetch(`${sbUrlMatch[0]}/rest/v1/${table}?select=*&limit=3000`, {
+                headers: {
+                  apikey: sbKeyMatch[0],
+                  Authorization: `Bearer ${sbKeyMatch[0]}`,
+                },
+              });
+              if (sbRes.ok) {
+                const sbJson = await sbRes.json();
+                const mapped = this.extractListingsFromJsonPayload(sbJson, safe.origin);
+                if (mapped.length > 0) return mapped;
+              }
+            } catch {
+              // ignore
+            }
+          }
+        }
+      }
+    }
 
     for (const apiUrl of apiCandidates) {
       const json = await this.fetchJson(apiUrl);
@@ -719,9 +775,18 @@ export class AiToolsService {
       `${origin}/sitemap.xml`,
       `${origin}/wp-sitemap.xml`,
     ];
+
+    const robotsTxt = await this.fetchHtml(`${origin}/robots.txt`);
+    if (robotsTxt) {
+      const smMatches = robotsTxt.matchAll(/^Sitemap:\s*(\S+)/gim);
+      for (const m of smMatches) {
+        sitemapCandidates.unshift(m[1].trim());
+      }
+    }
+
     const visitedSitemaps = new Set<string>();
     const discovered = new Set<string>();
-    const queue = [...sitemapCandidates];
+    const queue = Array.from(new Set(sitemapCandidates));
 
     while (queue.length > 0 && discovered.size < maxUrls) {
       const smUrl = queue.shift()!;
