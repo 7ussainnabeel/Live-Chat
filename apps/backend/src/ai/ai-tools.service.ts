@@ -10,12 +10,34 @@ const SENSITIVE_TOOLS = new Set([
   'delete_customer_data',
 ]);
 
+export interface WebsiteImportStatus {
+  status: 'IDLE' | 'RUNNING' | 'COMPLETED' | 'FAILED';
+  websiteUrl?: string;
+  totalDiscovered: number;
+  importedCount: number;
+  error?: string;
+  updatedAt: string;
+}
+
 @Injectable()
 export class AiToolsService {
+  private readonly importJobs = new Map<string, WebsiteImportStatus>();
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly knowledge: KnowledgeService,
   ) {}
+
+  getImportStatus(organizationId: string): WebsiteImportStatus {
+    return (
+      this.importJobs.get(organizationId) || {
+        status: 'IDLE',
+        totalDiscovered: 0,
+        importedCount: 0,
+        updatedAt: new Date().toISOString(),
+      }
+    );
+  }
 
   async executeTool(params: {
     organizationId: string;
@@ -530,25 +552,185 @@ export class AiToolsService {
     };
   }
 
+  private async discoverSitemapUrls(origin: string, maxUrls = 3500): Promise<string[]> {
+    const sitemapCandidates = [
+      `${origin}/sitemap_index.xml`,
+      `${origin}/sitemap.xml`,
+      `${origin}/wp-sitemap.xml`,
+    ];
+    const visitedSitemaps = new Set<string>();
+    const discovered = new Set<string>();
+    const queue = [...sitemapCandidates];
+
+    while (queue.length > 0 && discovered.size < maxUrls) {
+      const smUrl = queue.shift()!;
+      if (visitedSitemaps.has(smUrl)) continue;
+      visitedSitemaps.add(smUrl);
+
+      const xml = await this.fetchHtml(smUrl);
+      if (!xml || !xml.includes('<loc>')) continue;
+
+      const locs: string[] = [];
+      const locRegex = /<loc>\s*([^<\s]+)\s*<\/loc>/gi;
+      let m: RegExpExecArray | null;
+      while ((m = locRegex.exec(xml)) !== null) {
+        locs.push(m[1].trim());
+      }
+
+      if (xml.includes('<sitemapindex')) {
+        // Prioritize property/listing sitemaps first
+        const sorted = locs.sort((a, b) => {
+          const score = (u: string) => (/property|listing|estate|villa|apartment|rent|sale/i.test(u) ? 0 : 1);
+          return score(a) - score(b);
+        });
+        for (const sub of sorted.slice(0, 40)) {
+          if (!visitedSitemaps.has(sub)) queue.push(sub);
+        }
+      } else {
+        for (const u of locs) {
+          if (discovered.size >= maxUrls) break;
+          if (!u.endsWith('.xml')) discovered.add(u);
+        }
+      }
+    }
+
+    return Array.from(discovered);
+  }
+
+  private async discoverPaginatedListingUrls(
+    websiteUrl: string,
+    maxPages = 150,
+    maxUrls = 3500,
+  ): Promise<Array<{ url: string; label: string }>> {
+    const results = new Map<string, string>();
+    const visitedPages = new Set<string>();
+    let nextPageUrl: string | null = websiteUrl;
+    let pageCount = 0;
+
+    while (nextPageUrl && pageCount < maxPages && results.size < maxUrls) {
+      if (visitedPages.has(nextPageUrl)) break;
+      visitedPages.add(nextPageUrl);
+      pageCount++;
+
+      const html = await this.fetchHtml(nextPageUrl);
+      if (!html) break;
+
+      const candidates = this.extractCandidateLinks(html, nextPageUrl, [
+        'property',
+        'listing',
+        'villa',
+        'apartment',
+        'rent',
+        'sale',
+        'land',
+        'office',
+      ]);
+      for (const c of candidates) {
+        if (!results.has(c.url)) {
+          results.set(c.url, c.label);
+        }
+      }
+
+      // Look for <a rel="next" href="..."> or "Next" pagination link
+      const relNext =
+        html.match(/<a\b[^>]*rel=["']next["'][^>]*href=["']([^"']+)["']/i)?.[1] ||
+        html.match(/<a\b[^>]*href=["']([^"']+)["'][^>]*rel=["']next["']/i)?.[1] ||
+        html.match(/<link\b[^>]*rel=["']next["'][^>]*href=["']([^"']+)["']/i)?.[1];
+
+      if (relNext) {
+        try {
+          nextPageUrl = new URL(relNext, nextPageUrl).toString();
+          continue;
+        } catch {
+          nextPageUrl = null;
+        }
+      }
+
+      // Fallback: check ?page=N+1 or /page/N+1/
+      const current = new URL(nextPageUrl);
+      const nextNum = pageCount + 1;
+      const pageParam = current.searchParams.get('page');
+      if (pageParam || pageCount === 1) {
+        current.searchParams.set('page', String(nextNum));
+        nextPageUrl = current.toString();
+      } else {
+        nextPageUrl = null;
+      }
+    }
+
+    return Array.from(results.entries()).map(([url, label]) => ({ url, label }));
+  }
+
   private async fetchPublicListingsFromWebsite(
     websiteUrl: string,
     filters: { query: string; location: string; propertyType: string; purpose: string },
   ): Promise<Record<string, unknown>> {
-    const html = await this.fetchHtml(websiteUrl);
-    if (!html) {
+    const safe = this.isSafePublicUrl(websiteUrl);
+    if (!safe) {
       return { websiteUrl, error: 'Could not reach public listings website URL' };
     }
 
     const keywords = [filters.location, filters.propertyType, filters.purpose, ...filters.query.split(/\s+/)]
-      .map((k) => k.trim())
+      .map((k) => k.trim().toLowerCase())
       .filter((k) => k.length >= 2);
 
-    const jsonLd = this.extractJsonLd(html);
-    const candidateLinks = this.extractCandidateLinks(html, websiteUrl, keywords);
+    const searchTerm = [filters.location, filters.propertyType, filters.purpose, filters.query]
+      .filter(Boolean)
+      .join(' ')
+      .trim();
 
-    // Fetch up to 3 top matching listing detail pages so the AI has full details & direct URLs
+    // 1. Try querying the website's search query params + base page + sitemap in parallel
+    const searchUrls = searchTerm
+      ? [
+          `${safe.toString()}${safe.search ? '&' : '?'}s=${encodeURIComponent(searchTerm)}`,
+          `${safe.toString()}${safe.search ? '&' : '?'}q=${encodeURIComponent(searchTerm)}`,
+        ]
+      : [];
+
+    const [baseHtml, searchHtmlResults, sitemapUrls] = await Promise.all([
+      this.fetchHtml(safe.toString()),
+      Promise.all(searchUrls.map((u) => this.fetchHtml(u))),
+      this.discoverSitemapUrls(safe.origin, 3500),
+    ]);
+
+    const scored = new Map<string, { url: string; label: string; score: number }>();
+    const addCandidate = (url: string, label: string, bonus = 0) => {
+      const hay = `${url} ${label}`.toLowerCase();
+      let score = bonus;
+      if (/property|listing|villa|apartment|flat|rent|sale|land|office|unit/i.test(hay)) score += 2;
+      for (const kw of keywords) {
+        if (hay.includes(kw)) score += 4;
+      }
+      const prev = scored.get(url);
+      if (!prev || score > prev.score) {
+        scored.set(url, { url, label, score });
+      }
+    };
+
+    if (baseHtml) {
+      for (const c of this.extractCandidateLinks(baseHtml, safe.toString(), keywords)) {
+        addCandidate(c.url, c.label, c.score);
+      }
+    }
+    for (const sHtml of searchHtmlResults) {
+      if (sHtml) {
+        for (const c of this.extractCandidateLinks(sHtml, safe.toString(), keywords)) {
+          addCandidate(c.url, c.label, c.score + 3);
+        }
+      }
+    }
+    for (const smUrl of sitemapUrls) {
+      const slug = smUrl.split('/').filter(Boolean).pop() || smUrl;
+      addCandidate(smUrl, slug.replace(/[-_]/g, ' '), 0);
+    }
+
+    const topMatches = Array.from(scored.values())
+      .filter((m) => m.score > 0)
+      .sort((a, b) => b.score - a.score)
+      .slice(0, 12);
+
     const detailedListings = await Promise.all(
-      candidateLinks.slice(0, 3).map(async (link) => {
+      topMatches.slice(0, 5).map(async (link) => {
         const detail = await this.fetchListingDetailPage(link.url);
         return { linkLabel: link.label, ...detail };
       }),
@@ -556,10 +738,10 @@ export class AiToolsService {
 
     return {
       websiteUrl,
-      structuredData: jsonLd.length ? jsonLd : undefined,
-      matchingLinks: candidateLinks.map((l) => ({ title: l.label, url: l.url })),
+      totalWebsiteUrlsIndexed: sitemapUrls.length || topMatches.length,
+      matchingLinks: topMatches.map((l) => ({ title: l.label, url: l.url })),
       detailedListings,
-      pageExcerpt: this.stripHtml(html).slice(0, 2500),
+      pageExcerpt: baseHtml ? this.stripHtml(baseHtml).slice(0, 1500) : '',
     };
   }
 
@@ -598,70 +780,132 @@ export class AiToolsService {
       throw new ForbiddenException('Invalid or disallowed public website URL');
     }
 
-    const html = await this.fetchHtml(safe.toString());
-    if (!html) {
-      throw new ForbiddenException('Could not fetch the public listings website URL');
+    const current = this.importJobs.get(organizationId);
+    if (current?.status === 'RUNNING') {
+      return { started: false, ...current };
     }
 
-    const candidateLinks = this.extractCandidateLinks(html, safe.toString(), [
-      'property',
-      'listing',
-      'villa',
-      'apartment',
-      'rent',
-      'sale',
-    ]);
+    const initialStatus: WebsiteImportStatus = {
+      status: 'RUNNING',
+      websiteUrl: safe.toString(),
+      totalDiscovered: 0,
+      importedCount: 0,
+      updatedAt: new Date().toISOString(),
+    };
+    this.importJobs.set(organizationId, initialStatus);
 
-    const targets = candidateLinks.length > 0 ? candidateLinks.slice(0, 10) : [{ url: safe.toString(), label: safe.hostname, score: 1 }];
-    const imported: Array<{ id: string; title: string; url: string | null }> = [];
-
-    for (const target of targets) {
-      const detail = await this.fetchListingDetailPage(target.url);
-      if (detail.error) continue;
-
-      const title = String(detail.title || target.label || target.url).slice(0, 160);
-      const pageText = String(detail.pageText || '');
-      const summary = detail.summary ? String(detail.summary) : pageText.slice(0, 300);
-      const parsed = this.parseListingFields(title, pageText, target.url);
-
-      const existing = await this.prisma.propertyListing.findFirst({
-        where: { organizationId, url: target.url },
+    // Run full-website crawl & import in background so large sites (2555+ properties) don't timeout
+    void this.runBackgroundWebsiteImport(organizationId, safe).catch((err) => {
+      this.importJobs.set(organizationId, {
+        ...(this.importJobs.get(organizationId) || initialStatus),
+        status: 'FAILED',
+        error: (err as Error).message,
+        updatedAt: new Date().toISOString(),
       });
+    });
 
-      const saved = existing
-        ? await this.prisma.propertyListing.update({
-            where: { id: existing.id },
-            data: {
-              title,
-              propertyType: parsed.propertyType,
-              purpose: parsed.purpose,
-              location: parsed.location,
-              price: parsed.price,
-              currency: parsed.currency,
-              bedrooms: parsed.bedrooms,
-              description: summary,
-              status: 'AVAILABLE',
-            },
-          })
-        : await this.prisma.propertyListing.create({
-            data: {
-              organizationId,
-              title,
-              propertyType: parsed.propertyType,
-              purpose: parsed.purpose,
-              location: parsed.location,
-              price: parsed.price,
-              currency: parsed.currency,
-              bedrooms: parsed.bedrooms,
-              url: target.url,
-              description: summary,
-              status: 'AVAILABLE',
-            },
+    return { started: true, ...initialStatus };
+  }
+
+  private async runBackgroundWebsiteImport(organizationId: string, safe: URL) {
+    const sitemapUrls = await this.discoverSitemapUrls(safe.origin, 3500);
+    const propertySitemapUrls = sitemapUrls.filter((u) =>
+      /property|listing|estate|villa|apartment|flat|rent|sale|land|office|unit/i.test(u),
+    );
+
+    let targets: Array<{ url: string; label: string }> =
+      propertySitemapUrls.length > 0
+        ? propertySitemapUrls.map((u) => ({ url: u, label: u.split('/').filter(Boolean).pop() || u }))
+        : sitemapUrls.map((u) => ({ url: u, label: u.split('/').filter(Boolean).pop() || u }));
+
+    if (targets.length < 20) {
+      const paginated = await this.discoverPaginatedListingUrls(safe.toString(), 150, 3500);
+      const merged = new Map<string, string>();
+      for (const t of [...targets, ...paginated]) merged.set(t.url, t.label);
+      targets = Array.from(merged.entries()).map(([url, label]) => ({ url, label }));
+    }
+
+    if (targets.length === 0) {
+      targets = [{ url: safe.toString(), label: safe.hostname }];
+    }
+
+    this.importJobs.set(organizationId, {
+      status: 'RUNNING',
+      websiteUrl: safe.toString(),
+      totalDiscovered: targets.length,
+      importedCount: 0,
+      updatedAt: new Date().toISOString(),
+    });
+
+    let importedCount = 0;
+    const BATCH_SIZE = 8;
+    for (let i = 0; i < targets.length; i += BATCH_SIZE) {
+      const batch = targets.slice(i, i + BATCH_SIZE);
+      await Promise.all(
+        batch.map(async (target) => {
+          const detail = await this.fetchListingDetailPage(target.url);
+          if (detail.error) return;
+
+          const title = String(detail.title || target.label || target.url).slice(0, 160);
+          const pageText = String(detail.pageText || '');
+          const summary = detail.summary ? String(detail.summary) : pageText.slice(0, 300);
+          const parsed = this.parseListingFields(title, pageText, target.url);
+
+          const existing = await this.prisma.propertyListing.findFirst({
+            where: { organizationId, url: target.url },
           });
 
-      imported.push({ id: saved.id, title: saved.title, url: saved.url });
+          if (existing) {
+            await this.prisma.propertyListing.update({
+              where: { id: existing.id },
+              data: {
+                title,
+                propertyType: parsed.propertyType,
+                purpose: parsed.purpose,
+                location: parsed.location,
+                price: parsed.price,
+                currency: parsed.currency,
+                bedrooms: parsed.bedrooms,
+                description: summary,
+                status: 'AVAILABLE',
+              },
+            });
+          } else {
+            await this.prisma.propertyListing.create({
+              data: {
+                organizationId,
+                title,
+                propertyType: parsed.propertyType,
+                purpose: parsed.purpose,
+                location: parsed.location,
+                price: parsed.price,
+                currency: parsed.currency,
+                bedrooms: parsed.bedrooms,
+                url: target.url,
+                description: summary,
+                status: 'AVAILABLE',
+              },
+            });
+          }
+          importedCount++;
+        }),
+      );
+
+      this.importJobs.set(organizationId, {
+        status: 'RUNNING',
+        websiteUrl: safe.toString(),
+        totalDiscovered: targets.length,
+        importedCount,
+        updatedAt: new Date().toISOString(),
+      });
     }
 
-    return { importedCount: imported.length, listings: imported };
+    this.importJobs.set(organizationId, {
+      status: 'COMPLETED',
+      websiteUrl: safe.toString(),
+      totalDiscovered: targets.length,
+      importedCount,
+      updatedAt: new Date().toISOString(),
+    });
   }
 }

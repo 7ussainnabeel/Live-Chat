@@ -46,6 +46,14 @@ export const AiAgentsView: React.FC = () => {
         '/ai/properties',
       ),
   });
+  const { data: importStatus } = useQuery({
+    queryKey: ['ai-properties-import-status'],
+    queryFn: () =>
+      apiFetch<{ status: string; totalDiscovered: number; importedCount: number; error?: string }>(
+        '/ai/properties/import-status',
+      ),
+    refetchInterval: (query) => (query.state.data?.status === 'RUNNING' ? 3000 : false),
+  });
 
   const [pName, setPName] = useState('');
   const [pType, setPType] = useState<string>(AIProviderType.OPENAI);
@@ -211,12 +219,12 @@ export const AiAgentsView: React.FC = () => {
     setImporting(true);
     setImportMsg(null);
     try {
-      const res = await apiFetch<{ importedCount: number }>('/ai/properties/import-url', {
+      await apiFetch('/ai/properties/import-url', {
         method: 'POST',
         body: JSON.stringify({ url: importUrl.trim() }),
       });
-      setImportMsg(`Collected ${res.importedCount} listing(s) from website.`);
-      setImportUrl('');
+      setImportMsg('Full-website property sync started in the background...');
+      qc.invalidateQueries({ queryKey: ['ai-properties-import-status'] });
       qc.invalidateQueries({ queryKey: ['ai-properties'] });
     } catch (err) {
       setImportMsg(`Import failed: ${(err as Error).message}`);
@@ -634,7 +642,7 @@ export const AiAgentsView: React.FC = () => {
       {/* Live Property Listings Database for AI Search */}
       <div className="space-y-4 pt-2">
         <h2 className="font-semibold text-sm text-muted-foreground flex items-center gap-2">
-          <Building2 className="w-4 h-4 text-primary" /> Live Property Listings (AI Property Search & Location Tools)
+          <Building2 className="w-4 h-4 text-primary" /> Live Property Listings ({properties.length}) — AI Property Search & Location Tools
         </h2>
 
         <form onSubmit={handleImportFromWebsite} className="p-4 rounded-xl border border-border bg-card flex flex-col md:flex-row gap-3 items-stretch md:items-center">
@@ -648,12 +656,27 @@ export const AiAgentsView: React.FC = () => {
           />
           <button
             type="submit"
-            disabled={importing}
+            disabled={importing || importStatus?.status === 'RUNNING'}
             className="px-4 py-2 rounded-lg bg-violet-600 text-white text-sm font-medium inline-flex items-center justify-center gap-1 disabled:opacity-50"
           >
-            <Plus className="w-4 h-4" /> {importing ? 'Collecting...' : 'Collect Listings from Website'}
+            <Plus className="w-4 h-4" />{' '}
+            {importStatus?.status === 'RUNNING'
+              ? `Syncing (${importStatus.importedCount}/${importStatus.totalDiscovered || '...'})`
+              : importing
+              ? 'Starting...'
+              : 'Collect All Website Listings'}
           </button>
-          {importMsg && <span className="text-xs text-muted-foreground">{importMsg}</span>}
+          {(importMsg || (importStatus && importStatus.status !== 'IDLE')) && (
+            <span className="text-xs text-muted-foreground">
+              {importStatus?.status === 'RUNNING'
+                ? `Syncing website: ${importStatus.importedCount} / ${importStatus.totalDiscovered || '?'} collected...`
+                : importStatus?.status === 'COMPLETED'
+                ? `Synced ${importStatus.importedCount} / ${importStatus.totalDiscovered} properties`
+                : importStatus?.status === 'FAILED'
+                ? `Sync failed: ${importStatus.error}`
+                : importMsg}
+            </span>
+          )}
         </form>
 
         <form onSubmit={addProperty} className="p-4 rounded-xl border border-border bg-card grid grid-cols-1 md:grid-cols-4 gap-3">

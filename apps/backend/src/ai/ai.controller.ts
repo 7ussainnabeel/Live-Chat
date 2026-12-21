@@ -494,6 +494,11 @@ export class AiController {
     return this.aiTools.importListingsFromWebsite(user.organizationId, body.url.trim());
   }
 
+  @Get('properties/import-status')
+  getPropertiesImportStatus(@CurrentUser() user: AuthUser) {
+    return this.aiTools.getImportStatus(user.organizationId);
+  }
+
   @Roles(UserRole.SUPER_ADMIN, UserRole.ADMIN)
   @Delete('properties/:id')
   async deleteProperty(@CurrentUser() user: AuthUser, @Param('id') id: string) {
