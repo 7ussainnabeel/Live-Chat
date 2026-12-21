@@ -808,6 +808,7 @@ export class AiToolsService {
       }
 
       // Fallback: check ?page=N+1 or /page/N+1/
+      if (!nextPageUrl) break;
       const current = new URL(nextPageUrl);
       const nextNum = pageCount + 1;
       const pageParam = current.searchParams.get('page');
