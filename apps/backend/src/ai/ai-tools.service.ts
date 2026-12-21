@@ -360,9 +360,8 @@ export class AiToolsService {
 
         const prices = areaStats.map((p) => p.price);
         output = {
-          area: matchedArea,
+          area: matchedArea || area || 'General',
           ...(didYouMeanAreas.length ? { didYouMeanAreas } : {}),
-          area: area || 'General',
           availablePropertiesCount: areaStats.length,
           priceRange: prices.length
             ? { min: Math.min(...prices), max: Math.max(...prices), currency: areaStats[0].currency }
