@@ -113,11 +113,16 @@ export class AiToolsService {
         const minPrice = params.input.minPrice ? Number(params.input.minPrice) : undefined;
         const minBedrooms = params.input.minBedrooms ? Number(params.input.minBedrooms) : undefined;
 
+        const cleanLocation = location.replace(/^al[\s-]+/i, '').trim();
+        const isBroadCountryOrCity = /^(bahrain|all|any)$/i.test(cleanLocation);
+
         const where: Record<string, unknown> = {
           organizationId: params.organizationId,
           status: 'AVAILABLE',
         };
-        if (location) where.location = { contains: location, mode: 'insensitive' };
+        if (cleanLocation && !isBroadCountryOrCity) {
+          where.location = { contains: cleanLocation, mode: 'insensitive' };
+        }
         if (propertyType) where.propertyType = propertyType;
         if (purpose) where.purpose = purpose;
         if (minBedrooms !== undefined && !Number.isNaN(minBedrooms)) {
@@ -130,29 +135,42 @@ export class AiToolsService {
           };
         }
         if (query) {
-          const queryVariants = new Set<string>([query]);
-          if (/\bflats?\b/i.test(query)) {
-            queryVariants.add(query.replace(/\bflats?\b/gi, 'apartment'));
-            queryVariants.add('apartment');
-            queryVariants.add('flat');
-          }
-          if (/\bapartments?\b/i.test(query)) {
-            queryVariants.add(query.replace(/\bapartments?\b/gi, 'flat'));
-            queryVariants.add('flat');
-            queryVariants.add('apartment');
-          }
-          where.OR = Array.from(queryVariants).flatMap((q) => [
-            { title: { contains: q, mode: 'insensitive' } },
-            { description: { contains: q, mode: 'insensitive' } },
-            { location: { contains: q, mode: 'insensitive' } },
+          const stopWords = new Set([
+            'in', 'at', 'for', 'the', 'a', 'an', 'of', 'to', 'with', 'and', 'or',
+            'need', 'want', 'looking', 'find', 'show', 'me', 'any', 'available',
+            'property', 'properties', 'bahrain', 'br', 'bed', 'beds', 'bedroom', 'bedrooms',
           ]);
+          const tokens = query
+            .toLowerCase()
+            .split(/[\s,]+/)
+            .map((t) => t.trim())
+            .filter((t) => t.length >= 2 && !stopWords.has(t) && !/^\d+$/.test(t));
+          const queryVariants = new Set<string>(tokens);
+          if (tokens.some((t) => /^flats?$/.test(t))) {
+            queryVariants.add('apartment');
+            queryVariants.add('flat');
+          }
+          if (tokens.some((t) => /^apartments?$/.test(t))) {
+            queryVariants.add('flat');
+            queryVariants.add('apartment');
+          }
+          if (queryVariants.size > 0) {
+            where.OR = Array.from(queryVariants).flatMap((q) => [
+              { title: { contains: q, mode: 'insensitive' } },
+              { description: { contains: q, mode: 'insensitive' } },
+              { location: { contains: q, mode: 'insensitive' } },
+            ]);
+          }
         }
 
-        const [listings, kbMatches, agent, urlDoc] = await Promise.all([
+        const [strictListings, totalOrgListings, kbMatches, agent, urlDoc] = await Promise.all([
           this.prisma.propertyListing.findMany({
             where,
             orderBy: { createdAt: 'desc' },
-            take: 8,
+            take: 10,
+          }),
+          this.prisma.propertyListing.count({
+            where: { organizationId: params.organizationId, status: 'AVAILABLE' },
           }),
           this.knowledge.searchKnowledge({
             organizationId: params.organizationId,
@@ -175,22 +193,77 @@ export class AiToolsService {
           }),
         ]);
 
+        let listings = strictListings;
+        let searchNote = 'Exact matches found.';
+
+        // Fallback 1: drop free-text query if strict filters returned nothing
+        if (listings.length === 0 && where.OR) {
+          const { OR: _ignored, ...withoutQuery } = where;
+          listings = await this.prisma.propertyListing.findMany({
+            where: withoutQuery,
+            orderBy: { createdAt: 'desc' },
+            take: 10,
+          });
+          if (listings.length > 0) {
+            searchNote = 'Matched by propertyType/location/purpose/budget (relaxed text query).';
+          }
+        }
+
+        // Fallback 2: relax bedrooms/price/purpose while keeping propertyType & location
+        if (listings.length === 0 && (propertyType || cleanLocation)) {
+          const relaxedWhere: Record<string, unknown> = {
+            organizationId: params.organizationId,
+            status: 'AVAILABLE',
+            ...(propertyType ? { propertyType } : {}),
+            ...(cleanLocation && !isBroadCountryOrCity
+              ? { location: { contains: cleanLocation, mode: 'insensitive' } }
+              : {}),
+          };
+          listings = await this.prisma.propertyListing.findMany({
+            where: relaxedWhere,
+            orderBy: { createdAt: 'desc' },
+            take: 10,
+          });
+          if (listings.length > 0) {
+            searchNote = 'Closest available listings matching propertyType/location (relaxed price/bedrooms/purpose).';
+          }
+        }
+
+        // Fallback 3: if location had no exact match, return top available listings of that propertyType
+        if (listings.length === 0 && propertyType) {
+          listings = await this.prisma.propertyListing.findMany({
+            where: {
+              organizationId: params.organizationId,
+              status: 'AVAILABLE',
+              propertyType,
+            },
+            orderBy: { createdAt: 'desc' },
+            take: 10,
+          });
+          if (listings.length > 0) {
+            searchNote = `No exact match in "${location}"; showing available ${propertyType} listings in other areas.`;
+          }
+        }
+
         const targetWebsiteUrl =
           String(params.input.websiteUrl || '').trim() ||
           agent?.listingsWebsiteUrl ||
           urlDoc?.sourceUrl ||
           '';
 
-        const websiteLiveListings = targetWebsiteUrl
-          ? await this.fetchPublicListingsFromWebsite(targetWebsiteUrl, {
-              query,
-              location,
-              propertyType,
-              purpose,
-            })
-          : null;
+        const websiteLiveListings =
+          targetWebsiteUrl && totalOrgListings === 0
+            ? await this.fetchPublicListingsFromWebsite(targetWebsiteUrl, {
+                query,
+                location,
+                propertyType,
+                purpose,
+              })
+            : null;
 
         output = {
+          searchNote,
+          totalAvailableInDatabase: totalOrgListings,
           availableListings: listings.map((l) => ({
             id: l.id,
             title: l.title,
@@ -660,9 +733,12 @@ export class AiToolsService {
         : null;
 
     const rawPurpose = String(
-      rec.purpose || rec.listing_type || rec.listingType || rec.type || rec.category || '',
+      rec.purpose || rec.listing_type || rec.listingType || rec.rent_or_sale || rec.type || rec.category || title,
     ).toUpperCase();
-    const purpose = rawPurpose.includes('RENT') ? 'RENT' : 'SALE';
+    const purpose =
+      rawPurpose.includes('RENT') || rawPurpose.includes('LEASE') || rawPurpose.includes('إيجار')
+        ? 'RENT'
+        : 'SALE';
 
     const rawType = String(
       rec.property_type || rec.propertyType || rec.category || rec.type || title,
