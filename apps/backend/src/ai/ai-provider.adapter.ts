@@ -196,13 +196,24 @@ export class AiProviderAdapter {
       throw new Error(`Gemini error ${res.status}: ${await res.text()}`);
     }
     const data = (await res.json()) as {
-      candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
+      candidates?: Array<{ content?: { parts?: Array<{ text?: string; thought?: boolean }> } }>;
       usageMetadata?: { promptTokenCount?: number; candidatesTokenCount?: number; totalTokenCount?: number };
     };
+    const parts = data.candidates?.[0]?.content?.parts || [];
+    const text =
+      parts
+        .filter((p) => !p.thought && typeof p.text === 'string')
+        .map((p) => p.text)
+        .join('')
+        .trim() ||
+      parts
+        .map((p) => p.text || '')
+        .join('')
+        .trim();
     const promptTokens = data.usageMetadata?.promptTokenCount ?? 0;
     const completionTokens = data.usageMetadata?.candidatesTokenCount ?? 0;
     return {
-      text: data.candidates?.[0]?.content?.parts?.[0]?.text || '',
+      text,
       promptTokens,
       completionTokens,
       totalTokens: data.usageMetadata?.totalTokenCount ?? promptTokens + completionTokens,
