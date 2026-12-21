@@ -164,7 +164,7 @@ export class AiOrchestratorService implements OnModuleInit {
 
     const toolsSpec = [
       'AVAILABLE TOOLS — when you need live data, memory updates, lead saving, or human handover, reply ONLY with one or more <tool_call>{"tool":"TOOL_NAME","input":{...}}</tool_call> blocks and wait for the tool result before writing your final answer to the customer:',
-      '- search_properties: Search available property listings & live public website listings. Input: { "query"?: string, "location"?: string, "propertyType"?: "APARTMENT"|"VILLA"|"LAND"|"OFFICE"|"COMMERCIAL", "purpose"?: "SALE"|"RENT", "maxPrice"?: number, "minPrice"?: number, "minBedrooms"?: number, "websiteUrl"?: string }',
+      '- search_properties: Search available property listings & live public website listings (Note: "flat", "studio", "شقة" are APARTMENT; "house" is VILLA). Input: { "query"?: string, "location"?: string, "propertyType"?: "APARTMENT"|"VILLA"|"LAND"|"OFFICE"|"COMMERCIAL", "purpose"?: "SALE"|"RENT", "maxPrice"?: number, "minPrice"?: number, "minBedrooms"?: number, "websiteUrl"?: string }',
       '- fetch_listing_page: Fetch full details from a specific public property listing URL to collect data and share with the customer. Input: { "url": string }',
       '- get_location_info: Get area overview, nearby facilities, and available price ranges. Input: { "area": string, "query"?: string }',
       '- search_kb: Search general knowledge base documents & policies. Input: { "query": string }',

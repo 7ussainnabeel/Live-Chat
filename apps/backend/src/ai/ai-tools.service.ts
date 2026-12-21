@@ -90,8 +90,24 @@ export class AiToolsService {
     switch (params.toolName) {
       case 'search_properties': {
         const location = String(params.input.location || '').trim();
-        const propertyType = String(params.input.propertyType || '').trim().toUpperCase();
-        const purpose = String(params.input.purpose || '').trim().toUpperCase();
+        const rawPropType = String(params.input.propertyType || '').trim().toUpperCase();
+        const propertyType =
+          rawPropType === 'FLAT' || rawPropType === 'FLATS' || rawPropType === 'STUDIO' || rawPropType === 'PENTHOUSE' || rawPropType === 'DUPLEX' || rawPropType === 'APARTMENTS' || rawPropType === 'شقة'
+            ? 'APARTMENT'
+            : rawPropType === 'HOUSE' || rawPropType === 'TOWNHOUSE' || rawPropType === 'VILLAS' || rawPropType === 'فيلا' || rawPropType === 'بيت'
+            ? 'VILLA'
+            : rawPropType === 'PLOT' || rawPropType === 'أرض'
+            ? 'LAND'
+            : rawPropType === 'SHOP' || rawPropType === 'WAREHOUSE' || rawPropType === 'تجاري'
+            ? 'COMMERCIAL'
+            : rawPropType;
+        const rawPurpose = String(params.input.purpose || '').trim().toUpperCase();
+        const purpose =
+          rawPurpose === 'BUY' || rawPurpose === 'FOR SALE' || rawPurpose === 'للبيع'
+            ? 'SALE'
+            : rawPurpose === 'FOR RENT' || rawPurpose === 'LEASE' || rawPurpose === 'للإيجار'
+            ? 'RENT'
+            : rawPurpose;
         const query = String(params.input.query || '').trim();
         const maxPrice = params.input.maxPrice ? Number(params.input.maxPrice) : undefined;
         const minPrice = params.input.minPrice ? Number(params.input.minPrice) : undefined;
@@ -114,11 +130,22 @@ export class AiToolsService {
           };
         }
         if (query) {
-          where.OR = [
-            { title: { contains: query, mode: 'insensitive' } },
-            { description: { contains: query, mode: 'insensitive' } },
-            { location: { contains: query, mode: 'insensitive' } },
-          ];
+          const queryVariants = new Set<string>([query]);
+          if (/\bflats?\b/i.test(query)) {
+            queryVariants.add(query.replace(/\bflats?\b/gi, 'apartment'));
+            queryVariants.add('apartment');
+            queryVariants.add('flat');
+          }
+          if (/\bapartments?\b/i.test(query)) {
+            queryVariants.add(query.replace(/\bapartments?\b/gi, 'flat'));
+            queryVariants.add('flat');
+            queryVariants.add('apartment');
+          }
+          where.OR = Array.from(queryVariants).flatMap((q) => [
+            { title: { contains: q, mode: 'insensitive' } },
+            { description: { contains: q, mode: 'insensitive' } },
+            { location: { contains: q, mode: 'insensitive' } },
+          ]);
         }
 
         const [listings, kbMatches, agent, urlDoc] = await Promise.all([
