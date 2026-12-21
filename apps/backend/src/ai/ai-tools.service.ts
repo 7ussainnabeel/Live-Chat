@@ -721,15 +721,15 @@ export class AiToolsService {
         const js = await this.fetchHtml(sUrl);
         if (!js) continue;
 
-        // Relative or absolute REST API endpoints mentioning properties/listings
-        const relApiRegex = /["'`](\/(?:api|v1|v2|public)\/[a-zA-Z0-9_\/-]*(?:propert|list|estate|unit|search)[a-zA-Z0-9_\/-]*)["'`]/gi;
+        // Any relative or absolute REST API endpoints in the SPA bundle
+        const relApiRegex = /["'`](\/(?:api|v1|v2|public)\/[a-zA-Z0-9_\/-]+)["'`]/gi;
         let rm: RegExpExecArray | null;
-        while ((rm = relApiRegex.exec(js)) !== null) {
+        while ((rm = relApiRegex.exec(js)) !== null && apiCandidates.size < 40) {
           apiCandidates.add(`${safe.origin}${rm[1]}`);
         }
 
-        const absApiRegex = /(https?:\/\/[a-zA-Z0-9.-]+\/(?:api|v1|v2|public)\/[a-zA-Z0-9_\/-]*(?:propert|list|estate|unit|search)[a-zA-Z0-9_\/-]*)/gi;
-        while ((rm = absApiRegex.exec(js)) !== null) {
+        const absApiRegex = /(https?:\/\/[a-zA-Z0-9.-]+\/(?:api|v1|v2|public)\/[a-zA-Z0-9_\/-]+)/gi;
+        while ((rm = absApiRegex.exec(js)) !== null && apiCandidates.size < 40) {
           apiCandidates.add(rm[1]);
         }
 
@@ -737,7 +737,13 @@ export class AiToolsService {
         const sbUrlMatch = js.match(/https:\/\/[a-z0-9-]+\.supabase\.co/i);
         const sbKeyMatch = js.match(/eyJ[A-Za-z0-9_-]{20,}\.[A-Za-z0-9_-]{20,}\.[A-Za-z0-9_-]{20,}/);
         if (sbUrlMatch && sbKeyMatch) {
-          for (const table of ['properties', 'listings', 'property_listings', 'real_estate_listings']) {
+          const tableNames = new Set(['properties', 'listings', 'property_listings', 'real_estate_listings']);
+          const fromRegex = /\.from\(\s*["'`]([a-zA-Z0-9_]+)["'`]\s*\)/g;
+          let fm: RegExpExecArray | null;
+          while ((fm = fromRegex.exec(js)) !== null) {
+            tableNames.add(fm[1]);
+          }
+          for (const table of tableNames) {
             try {
               const sbRes = await fetch(`${sbUrlMatch[0]}/rest/v1/${table}?select=*&limit=3000`, {
                 headers: {
