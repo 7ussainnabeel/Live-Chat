@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   Bot,
@@ -79,6 +79,8 @@ export const InboxView: React.FC = () => {
   const [noteDraft, setNoteDraft] = useState('');
   const [copilotSuggestion, setCopilotSuggestion] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
+  const messagesEndRef = useRef<HTMLDivElement | null>(null);
+  const prevConvoIdRef = useRef<string | null>(null);
 
   const { data: listData } = useQuery({
     queryKey: ['conversations', category, channelFilter, search],
@@ -130,9 +132,22 @@ export const InboxView: React.FC = () => {
     };
   }, [socket, selectedId, qc]);
 
+  const lastMessageId = activeConvo?.messages?.[activeConvo.messages.length - 1]?.id;
+
+  useEffect(() => {
+    if (!activeConvo) return;
+    const switchedConvo = prevConvoIdRef.current !== selectedId;
+    prevConvoIdRef.current = selectedId;
+    const raf = requestAnimationFrame(() => {
+      messagesEndRef.current?.scrollIntoView({ behavior: switchedConvo ? 'auto' : 'smooth' });
+    });
+    return () => cancelAnimationFrame(raf);
+  }, [selectedId, activeConvo?.messages?.length, lastMessageId]);
+
   const selectConversation = async (id: string) => {
     setSelectedId(id);
     setCopilotSuggestion(null);
+    qc.invalidateQueries({ queryKey: ['conversation', id] });
     await apiFetch(`/inbox/conversations/${id}/read`, { method: 'POST' });
     qc.invalidateQueries({ queryKey: ['conversations'] });
   };
@@ -382,6 +397,7 @@ export const InboxView: React.FC = () => {
                   </div>
                 );
               })}
+              <div ref={messagesEndRef} />
             </div>
 
             {copilotSuggestion && (
