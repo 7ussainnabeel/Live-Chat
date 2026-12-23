@@ -26,6 +26,9 @@ export interface MessageRow {
   isAiGenerated: boolean;
   createdAt: string;
   pending?: boolean;
+  metadata?: {
+    reactions?: Array<{ emoji: string; from: string; fromMe: boolean; updatedAt?: string }>;
+  };
 }
 
 export interface InternalNoteRow {

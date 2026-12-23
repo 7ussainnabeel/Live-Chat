@@ -96,6 +96,53 @@ export class WebhooksController {
       return { ok: true };
     }
 
+    if (event === 'message.reaction') {
+      const reactionObj = (payload.reaction && typeof payload.reaction === 'object'
+        ? payload.reaction
+        : {}) as Record<string, unknown>;
+      const emoji = String(
+        reactionObj.text ?? (typeof payload.reaction === 'string' ? payload.reaction : '') ?? '',
+      );
+      const targetId = String(
+        reactionObj.messageId ||
+          (reactionObj.key as Record<string, unknown>)?.id ||
+          payload.reactionMessageId ||
+          '',
+      );
+      const from = String(payload.from || payload.participant || 'whatsapp');
+      if (targetId) {
+        await this.messagingService.recordMessageReaction({
+          organizationId,
+          targetExternalMessageId: targetId,
+          emoji,
+          from,
+          fromMe: Boolean(payload.fromMe),
+        });
+      }
+      return { ok: true };
+    }
+
+    if (event === 'message' || event === 'message.any') {
+      const rawData = (payload._data || {}) as Record<string, unknown>;
+      const rawMsg = (rawData.message || {}) as Record<string, unknown>;
+      const reactionMsg = rawMsg.reactionMessage as Record<string, unknown> | undefined;
+      if (reactionMsg) {
+        const targetId = String((reactionMsg.key as Record<string, unknown>)?.id || '');
+        const emoji = String(reactionMsg.text || '');
+        const from = String(payload.from || payload.participant || 'whatsapp');
+        if (targetId) {
+          await this.messagingService.recordMessageReaction({
+            organizationId,
+            targetExternalMessageId: targetId,
+            emoji,
+            from,
+            fromMe: Boolean(payload.fromMe),
+          });
+        }
+        return { ok: true };
+      }
+    }
+
     if ((event === 'message' || event === 'message.any') && !payload.fromMe) {
       const from = String(payload.from || '');
       if (!from || from === 'status@broadcast') {

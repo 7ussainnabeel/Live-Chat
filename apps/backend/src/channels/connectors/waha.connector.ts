@@ -127,7 +127,7 @@ export class WahaConnector implements ChannelConnector {
       webhooks: [
         {
           url: webhookUrl,
-          events: ['message', 'message.any', 'message.ack', 'session.status'],
+          events: ['message', 'message.any', 'message.reaction', 'message.ack', 'session.status'],
         },
       ],
     };

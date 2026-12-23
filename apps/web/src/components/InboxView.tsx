@@ -39,6 +39,13 @@ interface ConversationItem {
   tags: Array<{ tag: { id: string; name: string; color: string } }>;
 }
 
+interface MessageReaction {
+  emoji: string;
+  from: string;
+  fromMe: boolean;
+  updatedAt?: string;
+}
+
 interface MessageItem {
   id: string;
   senderType: string;
@@ -47,6 +54,7 @@ interface MessageItem {
   deliveryStatus: string;
   isAiGenerated: boolean;
   createdAt: string;
+  metadata?: { reactions?: MessageReaction[] };
   attachments?: Array<{ id: string; fileName: string; url: string }>;
 }
 
@@ -362,8 +370,14 @@ export const InboxView: React.FC = () => {
             <div className="flex-1 overflow-y-auto p-4 space-y-3">
               {activeConvo.messages.map((msg) => {
                 const isCustomer = msg.senderType === 'CUSTOMER';
+                const reactions = msg.metadata?.reactions || [];
+                const reactionCounts = reactions.reduce<Record<string, number>>((acc, r) => {
+                  if (r.emoji) acc[r.emoji] = (acc[r.emoji] || 0) + 1;
+                  return acc;
+                }, {});
+                const reactionEntries = Object.entries(reactionCounts);
                 return (
-                  <div key={msg.id} className={`flex ${isCustomer ? 'justify-start' : 'justify-end'}`}>
+                  <div key={msg.id} className={`flex flex-col ${isCustomer ? 'items-start' : 'items-end'}`}>
                     <div
                       className={`max-w-[70%] rounded-2xl px-4 py-2.5 text-sm ${
                         isCustomer
@@ -394,6 +408,19 @@ export const InboxView: React.FC = () => {
                         )}
                       </div>
                     </div>
+                    {reactionEntries.length > 0 && (
+                      <div className="flex flex-wrap gap-1 mt-1 px-1">
+                        {reactionEntries.map(([emoji, count]) => (
+                          <span
+                            key={emoji}
+                            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-card border border-border text-xs shadow-sm"
+                          >
+                            <span>{emoji}</span>
+                            {count > 1 && <span className="text-[10px] text-muted-foreground">{count}</span>}
+                          </span>
+                        ))}
+                      </div>
+                    )}
                   </div>
                 );
               })}

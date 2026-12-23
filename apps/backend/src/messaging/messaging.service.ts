@@ -292,6 +292,65 @@ export class MessagingService {
     }
   }
 
+  async recordMessageReaction(params: {
+    organizationId: string;
+    targetExternalMessageId: string;
+    emoji: string;
+    from: string;
+    fromMe: boolean;
+  }) {
+    const targetId = params.targetExternalMessageId.trim();
+    if (!targetId) return null;
+    const shortId = targetId.includes('_') ? targetId.split('_').pop() || targetId : targetId;
+
+    const msg = await this.prisma.message.findFirst({
+      where: {
+        organizationId: params.organizationId,
+        OR: [
+          { externalMessageId: targetId },
+          { externalMessageId: { endsWith: `_${targetId}` } },
+          ...(shortId !== targetId
+            ? [{ externalMessageId: shortId }, { externalMessageId: { endsWith: `_${shortId}` } }]
+            : []),
+        ],
+      },
+      orderBy: { createdAt: 'desc' },
+    });
+    if (!msg) return null;
+
+    const meta = ((msg.metadata || {}) as Record<string, unknown>) || {};
+    const existing = Array.isArray(meta.reactions)
+      ? (meta.reactions as Array<{ emoji: string; from: string; fromMe: boolean; updatedAt?: string }>)
+      : [];
+
+    const filtered = existing.filter(
+      (r) => !(r.from === params.from && Boolean(r.fromMe) === Boolean(params.fromMe)),
+    );
+    if (params.emoji.trim()) {
+      filtered.push({
+        emoji: params.emoji.trim(),
+        from: params.from,
+        fromMe: params.fromMe,
+        updatedAt: new Date().toISOString(),
+      });
+    }
+
+    const updated = await this.prisma.message.update({
+      where: { id: msg.id },
+      data: {
+        metadata: {
+          ...meta,
+          reactions: filtered,
+        } as object,
+      },
+      include: { attachments: true, receipts: true },
+    });
+
+    this.realtime.emitToOrg(params.organizationId, SOCKET_EVENTS.MESSAGE_UPDATED, updated);
+    this.realtime.emitToConversation(msg.conversationId, SOCKET_EVENTS.MESSAGE_UPDATED, updated);
+    return updated;
+  }
+
   /**
    * Send an outbound message from a human agent or AI agent.
    */

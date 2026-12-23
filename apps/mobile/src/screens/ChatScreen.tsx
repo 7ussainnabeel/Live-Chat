@@ -295,6 +295,41 @@ export function ChatScreen({
                     </Text>
                   </View>
                 </View>
+                {(() => {
+                  const reactions = item.metadata?.reactions || [];
+                  const counts = reactions.reduce<Record<string, number>>((acc, r) => {
+                    if (r.emoji) acc[r.emoji] = (acc[r.emoji] || 0) + 1;
+                    return acc;
+                  }, {});
+                  const entries = Object.entries(counts);
+                  if (!entries.length) return null;
+                  return (
+                    <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 4, marginTop: 4 }}>
+                      {entries.map(([emoji, count]) => (
+                        <View
+                          key={emoji}
+                          style={{
+                            flexDirection: 'row',
+                            alignItems: 'center',
+                            paddingHorizontal: 7,
+                            paddingVertical: 2,
+                            borderRadius: 999,
+                            backgroundColor: theme.surface,
+                            borderWidth: StyleSheet.hairlineWidth,
+                            borderColor: theme.border,
+                          }}
+                        >
+                          <Text style={{ fontSize: 12 }}>{emoji}</Text>
+                          {count > 1 ? (
+                            <Text style={{ fontSize: 10, color: theme.textMuted, marginLeft: 3 }}>
+                              {count}
+                            </Text>
+                          ) : null}
+                        </View>
+                      ))}
+                    </View>
+                  );
+                })()}
               </View>
             );
           }}
