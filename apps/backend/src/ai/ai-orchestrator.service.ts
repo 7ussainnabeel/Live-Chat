@@ -163,8 +163,9 @@ export class AiOrchestratorService implements OnModuleInit {
     const aiMemory = convCustom.aiMemory || null;
 
     let inventorySummary = '';
+    let prefetchedListingsContext = '';
     try {
-      const [totalListings, topAreas] = await Promise.all([
+      const [totalListings, topAreas, prefetched] = await Promise.all([
         this.prisma.propertyListing.count({
           where: { organizationId: conv.organizationId, status: 'AVAILABLE' },
         }),
@@ -175,11 +176,17 @@ export class AiOrchestratorService implements OnModuleInit {
           orderBy: { _count: { id: 'desc' } },
           take: 15,
         }),
+        this.tools.smartSearchForMessage(conv.organizationId, aiAgent.id, latestMsg.content),
       ]);
       if (totalListings > 0) {
         inventorySummary = `AGENT LIVE LISTINGS DATABASE: ${totalListings} available properties across areas such as ${topAreas
           .map((a) => `${a.location} (${a._count.id})`)
-          .join(', ')}. ALWAYS call search_properties to pull real listings from this database and share their Title, Location, Price, Bedrooms, and Direct Listing URL with the customer.`;
+          .join(', ')}. You HAVE direct access to these listings below and via search_properties. NEVER tell the customer you do not have access to the property database.`;
+      }
+      if (prefetched && prefetched.availableListings?.length) {
+        prefetchedListingsContext = `PRE-FETCHED MATCHING LISTINGS FROM AI AGENT DATABASE (${prefetched.searchNote}):\n${JSON.stringify(
+          prefetched.availableListings.slice(0, 6),
+        )}`;
       }
     } catch {
       // ignore inventory summary error
@@ -203,6 +210,7 @@ export class AiOrchestratorService implements OnModuleInit {
         ? `Public Listings Website URL: ${aiAgent.listingsWebsiteUrl} (always use search_properties / fetch_listing_page to collect live listing details and share the direct listing links with the customer).`
         : '',
       inventorySummary,
+      prefetchedListingsContext,
       `Customer Name: ${conv.customer.name}. Phone: ${conv.customer.phone || 'Unknown'}. Channel: ${conv.channelType}.`,
       aiMemory ? `CONVERSATION MEMORY (requirements & previous recommendations):\n${JSON.stringify(aiMemory)}` : 'CONVERSATION MEMORY: None recorded yet.',
       toolsSpec,
@@ -330,7 +338,14 @@ export class AiOrchestratorService implements OnModuleInit {
         messages: [
           {
             role: 'system',
-            content: `${aiAgent.systemInstructions}\nAlways reply directly and helpfully to the customer's message in their language. Do not output <tool_call> tags.`,
+            content: [
+              aiAgent.systemInstructions,
+              inventorySummary,
+              prefetchedListingsContext,
+              `Always reply directly and helpfully to the customer's message in their language. Share matching listings (with Title, Location, Price, Bedrooms, and Direct URL) from the database above if relevant. Do not output <tool_call> tags. Never say you lack access to the property database.`,
+            ]
+              .filter(Boolean)
+              .join('\n\n'),
           },
           ...historyMessages,
         ],
@@ -512,6 +527,9 @@ export class AiOrchestratorService implements OnModuleInit {
           this.logger.warn(
             `AI provider ${candidate.provider.name} attempt ${attempt}/${attempts} failed: ${lastError}`,
           );
+          if (attempt < attempts) {
+            await new Promise((r) => setTimeout(r, 1200));
+          }
           await this.prisma.aIUsage.create({
             data: {
               organizationId: params.organizationId,

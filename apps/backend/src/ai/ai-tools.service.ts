@@ -178,11 +178,13 @@ export class AiToolsService {
           this.prisma.propertyListing.count({
             where: { organizationId: params.organizationId, status: 'AVAILABLE' },
           }),
-          this.knowledge.searchKnowledge({
-            organizationId: params.organizationId,
-            query: [query, location, propertyType, purpose].filter(Boolean).join(' ') || 'property listing',
-            limit: 4,
-          }),
+          this.knowledge
+            .searchKnowledge({
+              organizationId: params.organizationId,
+              query: [query, location, propertyType, purpose].filter(Boolean).join(' ') || 'property listing',
+              limit: 4,
+            })
+            .catch(() => []),
           this.prisma.aIAgent.findUnique({
             where: { id: params.aiAgentId },
             select: { listingsWebsiteUrl: true },
@@ -359,11 +361,13 @@ export class AiToolsService {
         const query = String(params.input.query || area || 'area facilities schools').trim();
         const cleanArea = area.replace(/^al[\s-]+/i, '').trim();
         let [kbResults, areaStats] = await Promise.all([
-          this.knowledge.searchKnowledge({
-            organizationId: params.organizationId,
-            query: `${area} ${query}`.trim(),
-            limit: 4,
-          }),
+          this.knowledge
+            .searchKnowledge({
+              organizationId: params.organizationId,
+              query: `${area} ${query}`.trim(),
+              limit: 4,
+            })
+            .catch(() => []),
           this.prisma.propertyListing.findMany({
             where: {
               organizationId: params.organizationId,
@@ -623,6 +627,48 @@ export class AiToolsService {
         return null;
       }
       return parsed;
+    } catch {
+      return null;
+    }
+  }
+
+  async smartSearchForMessage(
+    organizationId: string,
+    aiAgentId: string,
+    messageText: string,
+  ): Promise<{
+    searchNote: string;
+    totalAvailableInDatabase: number;
+    correctedTerms?: string[];
+    didYouMeanLocations?: string[];
+    availableListings: Array<Record<string, unknown>>;
+  } | null> {
+    try {
+      const total = await this.prisma.propertyListing.count({
+        where: { organizationId, status: 'AVAILABLE' },
+      });
+      if (total === 0) return null;
+
+      const brMatch = messageText.match(/\b(\d+)\s*(?:br|bed|beds|bedroom|bedrooms)\b/i);
+      const minBedrooms = brMatch ? Number(brMatch[1]) : undefined;
+
+      const res = await this.executeTool({
+        organizationId,
+        aiAgentId,
+        conversationId: 'prefetch',
+        toolName: 'search_properties',
+        input: {
+          query: messageText,
+          ...(minBedrooms ? { minBedrooms } : {}),
+        },
+      });
+      return res as {
+        searchNote: string;
+        totalAvailableInDatabase: number;
+        correctedTerms?: string[];
+        didYouMeanLocations?: string[];
+        availableListings: Array<Record<string, unknown>>;
+      };
     } catch {
       return null;
     }
