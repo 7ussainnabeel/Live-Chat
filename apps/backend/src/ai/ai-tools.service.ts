@@ -91,18 +91,54 @@ export class AiToolsService {
       case 'search_properties': {
         const location = String(params.input.location || '').trim();
         const rawPropType = String(params.input.propertyType || '').trim().toUpperCase();
-        const propertyType = this.normalizePropertyType(rawPropType);
+        let propertyType = this.normalizePropertyType(rawPropType);
         const rawPurpose = String(params.input.purpose || '').trim().toUpperCase();
-        const purpose =
-          rawPurpose === 'BUY' || rawPurpose === 'FOR SALE' || rawPurpose === 'للبيع'
-            ? 'SALE'
-            : rawPurpose === 'FOR RENT' || rawPurpose === 'LEASE' || rawPurpose === 'للإيجار'
-            ? 'RENT'
-            : rawPurpose;
+        let purpose = this.normalizePurpose(rawPurpose);
         const query = String(params.input.query || '').trim();
         const maxPrice = params.input.maxPrice ? Number(params.input.maxPrice) : undefined;
         const minPrice = params.input.minPrice ? Number(params.input.minPrice) : undefined;
         const minBedrooms = params.input.minBedrooms ? Number(params.input.minBedrooms) : undefined;
+
+        const stopWords = new Set([
+          'in', 'at', 'for', 'the', 'a', 'an', 'of', 'to', 'with', 'and', 'or',
+          'need', 'want', 'looking', 'find', 'show', 'me', 'any', 'available',
+          'property', 'properties', 'bahrain', 'br', 'bed', 'beds', 'bedroom', 'bedrooms',
+          'place', 'places', 'unit', 'units', 'have', 'got', 'do', 'you', 'is', 'there',
+        ]);
+        const queryTokens = query
+          ? query
+              .toLowerCase()
+              .split(/[\s,]+/)
+              .map((t) => t.trim())
+              .filter((t) => t.length >= 2 && !stopWords.has(t) && !/^\d+$/.test(t))
+          : [];
+
+        const correctedTerms: string[] = [];
+        const queryVariants = new Set<string>();
+        for (const tok of queryTokens) {
+          const inferredType = this.normalizePropertyType(tok);
+          if (['APARTMENT', 'VILLA', 'LAND', 'OFFICE', 'COMMERCIAL'].includes(inferredType)) {
+            if (!propertyType) propertyType = inferredType;
+            queryVariants.add(inferredType.toLowerCase());
+            if (inferredType === 'APARTMENT') {
+              queryVariants.add('apartment');
+              queryVariants.add('flat');
+            }
+            if (tok !== inferredType.toLowerCase()) {
+              correctedTerms.push(`"${tok}" -> ${inferredType}`);
+            }
+            continue;
+          }
+          const inferredPurpose = this.normalizePurpose(tok);
+          if (inferredPurpose === 'SALE' || inferredPurpose === 'RENT') {
+            if (!purpose) purpose = inferredPurpose;
+            if (tok !== inferredPurpose.toLowerCase()) {
+              correctedTerms.push(`"${tok}" -> ${inferredPurpose}`);
+            }
+            continue;
+          }
+          queryVariants.add(tok);
+        }
 
         const cleanLocation = location.replace(/^al[\s-]+/i, '').trim();
         const isBroadCountryOrCity = /^(bahrain|all|any)$/i.test(cleanLocation);
@@ -125,33 +161,12 @@ export class AiToolsService {
             ...(maxPrice !== undefined && !Number.isNaN(maxPrice) ? { lte: maxPrice } : {}),
           };
         }
-        if (query) {
-          const stopWords = new Set([
-            'in', 'at', 'for', 'the', 'a', 'an', 'of', 'to', 'with', 'and', 'or',
-            'need', 'want', 'looking', 'find', 'show', 'me', 'any', 'available',
-            'property', 'properties', 'bahrain', 'br', 'bed', 'beds', 'bedroom', 'bedrooms',
+        if (queryVariants.size > 0) {
+          where.OR = Array.from(queryVariants).flatMap((q) => [
+            { title: { contains: q, mode: 'insensitive' } },
+            { description: { contains: q, mode: 'insensitive' } },
+            { location: { contains: q, mode: 'insensitive' } },
           ]);
-          const tokens = query
-            .toLowerCase()
-            .split(/[\s,]+/)
-            .map((t) => t.trim())
-            .filter((t) => t.length >= 2 && !stopWords.has(t) && !/^\d+$/.test(t));
-          const queryVariants = new Set<string>(tokens);
-          if (tokens.some((t) => /^flats?$/.test(t))) {
-            queryVariants.add('apartment');
-            queryVariants.add('flat');
-          }
-          if (tokens.some((t) => /^apartments?$/.test(t))) {
-            queryVariants.add('flat');
-            queryVariants.add('apartment');
-          }
-          if (queryVariants.size > 0) {
-            where.OR = Array.from(queryVariants).flatMap((q) => [
-              { title: { contains: q, mode: 'insensitive' } },
-              { description: { contains: q, mode: 'insensitive' } },
-              { location: { contains: q, mode: 'insensitive' } },
-            ]);
-          }
         }
 
         const [strictListings, totalOrgListings, kbMatches, agent, urlDoc] = await Promise.all([
@@ -201,36 +216,56 @@ export class AiToolsService {
           }
         }
 
-        // Fallback 1b: fuzzy location match for typos/slight spelling differences (e.g. "jufair" -> "juffair")
-        if (listings.length === 0 && cleanLocation && !isBroadCountryOrCity) {
-          const fuzzyLocs = await this.findBestFuzzyLocations(params.organizationId, cleanLocation);
-          if (fuzzyLocs.length > 0) {
-            didYouMeanLocations = fuzzyLocs.slice(0, 5).map((m) => m.location);
-            const targetLocs = fuzzyLocs.slice(0, 2).map((m) => m.location);
-            listings = await this.prisma.propertyListing.findMany({
-              where: {
-                organizationId: params.organizationId,
-                status: 'AVAILABLE',
-                location: { in: targetLocs },
-                ...(propertyType ? { propertyType } : {}),
-                ...(purpose ? { purpose } : {}),
-              },
-              orderBy: { createdAt: 'desc' },
-              take: 10,
-            });
-            if (listings.length === 0 && propertyType) {
+        // Fallback 1b: fuzzy location match from explicit location OR misspelled query tokens (e.g. "jufair" -> "juffair")
+        const locationProbeCandidates = [
+          ...(cleanLocation && !isBroadCountryOrCity ? [cleanLocation] : []),
+          ...Array.from(queryVariants).filter((t) => t.length >= 3),
+        ];
+        if (listings.length === 0 && locationProbeCandidates.length > 0) {
+          for (const probe of locationProbeCandidates) {
+            const fuzzyLocs = await this.findBestFuzzyLocations(params.organizationId, probe);
+            if (fuzzyLocs.length > 0) {
+              didYouMeanLocations = fuzzyLocs.slice(0, 5).map((m) => m.location);
+              const targetLocs = fuzzyLocs.slice(0, 2).map((m) => m.location);
               listings = await this.prisma.propertyListing.findMany({
                 where: {
                   organizationId: params.organizationId,
                   status: 'AVAILABLE',
                   location: { in: targetLocs },
+                  ...(propertyType ? { propertyType } : {}),
+                  ...(purpose ? { purpose } : {}),
                 },
                 orderBy: { createdAt: 'desc' },
                 take: 10,
               });
-            }
-            if (listings.length > 0) {
-              searchNote = `Fuzzy location match for "${location}" -> ${targetLocs.join(', ')}.`;
+              if (listings.length === 0 && propertyType) {
+                listings = await this.prisma.propertyListing.findMany({
+                  where: {
+                    organizationId: params.organizationId,
+                    status: 'AVAILABLE',
+                    location: { in: targetLocs },
+                    propertyType,
+                  },
+                  orderBy: { createdAt: 'desc' },
+                  take: 10,
+                });
+              }
+              if (listings.length === 0) {
+                listings = await this.prisma.propertyListing.findMany({
+                  where: {
+                    organizationId: params.organizationId,
+                    status: 'AVAILABLE',
+                    location: { in: targetLocs },
+                  },
+                  orderBy: { createdAt: 'desc' },
+                  take: 10,
+                });
+              }
+              if (listings.length > 0) {
+                correctedTerms.push(`"${probe}" -> ${targetLocs.join(', ')}`);
+                searchNote = `Fuzzy location match for "${probe}" -> ${targetLocs.join(', ')}.`;
+                break;
+              }
             }
           }
         }
@@ -289,6 +324,7 @@ export class AiToolsService {
 
         output = {
           searchNote,
+          ...(correctedTerms.length ? { correctedTerms } : {}),
           ...(didYouMeanLocations.length ? { didYouMeanLocations } : {}),
           totalAvailableInDatabase: totalOrgListings,
           availableListings: listings.map((l) => ({
@@ -628,6 +664,26 @@ export class AiToolsService {
     if (na.includes(nb) || nb.includes(na)) return 0.9;
     const dist = this.levenshtein(na, nb);
     return 1 - dist / Math.max(na.length, nb.length);
+  }
+
+  private normalizePurpose(raw: string): string {
+    const up = raw.trim().toUpperCase();
+    if (!up) return '';
+    if (
+      ['BUY', 'SALE', 'FOR SALE', 'PURCHASE', 'OWN', 'للبيع', 'شراء'].includes(up) ||
+      this.fuzzySimilarity(up, 'SALE') >= 0.72 ||
+      this.fuzzySimilarity(up, 'BUY') >= 0.66
+    ) {
+      return 'SALE';
+    }
+    if (
+      ['RENT', 'FOR RENT', 'LEASE', 'RENTAL', 'MONTHLY', 'للإيجار', 'ايجار'].includes(up) ||
+      this.fuzzySimilarity(up, 'RENT') >= 0.72 ||
+      this.fuzzySimilarity(up, 'LEASE') >= 0.75
+    ) {
+      return 'RENT';
+    }
+    return up;
   }
 
   private normalizePropertyType(raw: string): string {
