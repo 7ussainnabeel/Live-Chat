@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-git pull --ff-only || true
+git fetch origin
+git pull --ff-only origin main || git reset --hard origin/main
 docker compose build
 docker compose up -d --remove-orphans
 ./scripts/healthcheck.sh
