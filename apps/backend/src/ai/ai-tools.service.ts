@@ -662,7 +662,8 @@ export class AiToolsService {
           ...(minBedrooms ? { minBedrooms } : {}),
         },
       });
-      return res as {
+      if (!res.output) return null;
+      return res.output as unknown as {
         searchNote: string;
         totalAvailableInDatabase: number;
         correctedTerms?: string[];
