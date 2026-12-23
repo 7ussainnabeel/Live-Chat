@@ -20,6 +20,14 @@ import { AiAgentRow, AiProviderRow, KnowledgeBaseRow, PropertyRow } from '../typ
 type AiTab = 'AGENTS' | 'PROVIDERS' | 'PROPERTIES' | 'KB';
 
 const PROVIDER_TYPES = ['OPENAI', 'GEMINI', 'ANTHROPIC', 'OPENROUTER', 'OLLAMA'] as const;
+const PROVIDER_MODELS: Record<string, string[]> = {
+  OPENAI: ['gpt-4o-mini', 'gpt-4o', 'gpt-4.1-mini', 'gpt-4.1'],
+  GEMINI: ['gemini-2.5-flash', 'gemini-2.5-pro', 'gemini-2.0-flash'],
+  ANTHROPIC: ['claude-sonnet-4-20250514', 'claude-3-5-haiku-20241022'],
+  OPENROUTER: ['openai/gpt-4o-mini', 'anthropic/claude-3.5-sonnet', 'google/gemini-2.5-flash'],
+  OLLAMA: ['llama3.2', 'llama3.1', 'qwen2.5'],
+};
+
 const DEFAULT_MODELS: Record<string, string> = {
   OPENAI: 'gpt-4o-mini',
   GEMINI: 'gemini-2.5-flash',
@@ -54,6 +62,11 @@ export function AiScreen({ theme }: { theme: ThemeColors }) {
   const [propLocation, setPropLocation] = useState('');
   const [propPrice, setPropPrice] = useState('');
   const [propPurpose, setPropPurpose] = useState<'SALE' | 'RENT'>('SALE');
+  const [importUrl, setImportUrl] = useState('');
+  const [importEmail, setImportEmail] = useState('');
+  const [importPassword, setImportPassword] = useState('');
+  const [importing, setImporting] = useState(false);
+  const [importStatusText, setImportStatusText] = useState<string | null>(null);
 
   // KB form
   const [kbName, setKbName] = useState('');
@@ -206,6 +219,45 @@ export function AiScreen({ theme }: { theme: ThemeColors }) {
       load();
     } catch (err) {
       Alert.alert('Error', (err as Error).message);
+    }
+  };
+
+  const syncWebsiteListings = async () => {
+    if (!importUrl.trim()) return;
+    setImporting(true);
+    setImportStatusText('Starting sync...');
+    try {
+      await mobileFetch('/ai/properties/import-url', {
+        method: 'POST',
+        body: JSON.stringify({
+          url: importUrl.trim(),
+          email: importEmail.trim() || undefined,
+          password: importPassword || undefined,
+        }),
+      });
+      setImportStatusText('Syncing listings in background...');
+      setTimeout(async () => {
+        try {
+          const st = await mobileFetch<{
+            status: string;
+            importedCount: number;
+            totalDiscovered: number;
+            error?: string;
+          }>('/ai/properties/import-status');
+          setImportStatusText(
+            st.status === 'FAILED'
+              ? `Failed: ${st.error || 'Unknown error'}`
+              : `${st.status}: ${st.importedCount}/${st.totalDiscovered || '?'} listings`,
+          );
+          load();
+        } catch {
+          // ignore status poll error
+        }
+      }, 3000);
+    } catch (err) {
+      setImportStatusText(`Failed: ${(err as Error).message}`);
+    } finally {
+      setImporting(false);
     }
   };
 
@@ -368,6 +420,24 @@ export function AiScreen({ theme }: { theme: ThemeColors }) {
                   </TouchableOpacity>
                 ))}
               </ScrollView>
+              <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginBottom: 8 }}>
+                <View style={styles.chipRow}>
+                  {(PROVIDER_MODELS[pType] || []).map((m) => (
+                    <TouchableOpacity
+                      key={m}
+                      onPress={() => setPModel(m)}
+                      style={[
+                        styles.chip,
+                        { backgroundColor: pModel === m ? theme.primary : theme.surfaceMuted },
+                      ]}
+                    >
+                      <Text style={{ color: pModel === m ? '#FFFFFF' : theme.text, fontSize: 11, fontWeight: '600' }}>
+                        {m}
+                      </Text>
+                    </TouchableOpacity>
+                  ))}
+                </View>
+              </ScrollView>
               <TextInput
                 value={pModel}
                 onChangeText={setPModel}
@@ -420,6 +490,45 @@ export function AiScreen({ theme }: { theme: ThemeColors }) {
 
         {tab === 'PROPERTIES' && (
           <>
+            <View style={[styles.card, cardShadow, { backgroundColor: theme.surface, borderColor: theme.border }]}>
+              <Text style={[styles.cardTitle, { color: theme.text }]}>Sync Website Listings</Text>
+              <TextInput
+                value={importUrl}
+                onChangeText={setImportUrl}
+                placeholder="Listings Website URL (e.g. https://property.carltonand.com/properties)"
+                placeholderTextColor={theme.textMuted}
+                autoCapitalize="none"
+                style={[styles.input, { backgroundColor: theme.surfaceMuted, color: theme.text }]}
+              />
+              <TextInput
+                value={importEmail}
+                onChangeText={setImportEmail}
+                placeholder="Website Login Email (optional)"
+                placeholderTextColor={theme.textMuted}
+                autoCapitalize="none"
+                keyboardType="email-address"
+                style={[styles.input, { backgroundColor: theme.surfaceMuted, color: theme.text }]}
+              />
+              <TextInput
+                value={importPassword}
+                onChangeText={setImportPassword}
+                placeholder="Website Login Password (optional)"
+                placeholderTextColor={theme.textMuted}
+                secureTextEntry
+                style={[styles.input, { backgroundColor: theme.surfaceMuted, color: theme.text }]}
+              />
+              <TouchableOpacity
+                onPress={syncWebsiteListings}
+                disabled={importing}
+                style={[styles.btn, { backgroundColor: theme.accentAi, opacity: importing ? 0.6 : 1 }]}
+              >
+                <Text style={styles.btnText}>{importing ? 'Syncing...' : 'Collect All Website Listings'}</Text>
+              </TouchableOpacity>
+              {importStatusText ? (
+                <Text style={{ color: theme.textMuted, fontSize: 12, marginTop: 8 }}>{importStatusText}</Text>
+              ) : null}
+            </View>
+
             <View style={[styles.card, cardShadow, { backgroundColor: theme.surface, borderColor: theme.border }]}>
               <Text style={[styles.cardTitle, { color: theme.text }]}>Add Property Listing</Text>
               <TextInput
