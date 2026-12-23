@@ -232,6 +232,7 @@ export function ChatScreen({
           data={messages}
           keyExtractor={(m) => m.id}
           contentContainerStyle={styles.listContent}
+          onLayout={() => listRef.current?.scrollToEnd({ animated: false })}
           onContentSizeChange={() => listRef.current?.scrollToEnd({ animated: true })}
           ListEmptyComponent={
             <View style={styles.emptyWrap}>

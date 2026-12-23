@@ -169,6 +169,10 @@ export default function App() {
         loadInbox();
         if (selectedConvoRef.current) loadConversation(selectedConvoRef.current);
       });
+      activeSocket.on('message:updated', () => {
+        if (selectedConvoRef.current) loadConversation(selectedConvoRef.current);
+      });
+      activeSocket.on('conversation:created', () => loadInbox());
       activeSocket.on('conversation:updated', () => loadInbox());
       activeSocket.on('ai:copilot_suggestion', (d: { conversationId: string; suggestedText: string }) => {
         if (selectedConvoRef.current?.id === d.conversationId) {
